@@ -208,6 +208,10 @@ const commands: RESTPostAPIChatInputApplicationCommandsJSONBody[] = [
                         .setMaxValue(100)
                 )
         )
+        .addSubcommand(new SlashCommandSubcommandBuilder()
+            .setName('dashboard')
+            .setDescription('View the dashboard')
+        )
         .toJSON(),
 ];
 const rest = new REST().setToken(`${Bun.env.TOKEN}`)

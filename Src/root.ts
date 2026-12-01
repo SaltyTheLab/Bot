@@ -1,8 +1,7 @@
 import { cron, sleep, file, Image } from 'bun'
-import { usersCollection, guildconfigs, type DbInvite } from './Database';
-import statusMap from './statusMap';
+import { usersCollection, guildconfigs, type DbInvite, type Messageconfig } from './Database';
 import { ObjectId, type Document, type WithId } from 'mongodb';
-import { ComponentType, ButtonStyle, MessageType, ActivityType, PresenceUpdateStatus, Client, Options, Role, Routes, Partials, GatewayIntentBits, TextChannel, MessageFlags, subtext, Invite, SectionBuilder, TextDisplayBuilder, ContainerBuilder, ButtonBuilder, ThumbnailBuilder, Collection, bold, quote, ChatInputCommandInteraction, EmbedBuilder, InteractionResponse, MediaGalleryBuilder, ActionRowBuilder, ModalBuilder, User, SeparatorBuilder, SeparatorSpacingSize, ButtonComponent, AttachmentBuilder } from 'discord.js'
+import { ComponentType, ButtonStyle, MessageType, ActivityType, PresenceUpdateStatus, Client, Options, Role, Routes, Partials, GatewayIntentBits, TextChannel, MessageFlags, subtext, SectionBuilder, TextDisplayBuilder, ContainerBuilder, ButtonBuilder, ThumbnailBuilder, Collection, bold, quote, ChatInputCommandInteraction, EmbedBuilder, InteractionResponse, MediaGalleryBuilder, ActionRowBuilder, ModalBuilder, SeparatorBuilder, SeparatorSpacingSize, ButtonComponent, AttachmentBuilder, GuildMember } from 'discord.js'
 import { createHash } from 'crypto'
 import awardXp from './xp';
 import { apiClient } from './twitch';
@@ -18,7 +17,12 @@ const client = new Client({
     makeCache: Options.cacheWithLimits({ ...Options.DefaultMakeCacheSettings }),
     sweepers: { ...Options.DefaultSweeperSettings }
 });
-
+const statusMap: Record<string, { cmd: string, log: string, dm: string, color: number }> = {
+    Ban: { cmd: 'was banned', log: 'banned a member', dm: `you were banned from`, color: 0xd10000 },
+    Kick: { cmd: 'was kicked', log: 'kicked a member', dm: `you were kicked from`, color: 0x838383 },
+    Mute: { cmd: 'was issued a mute', log: 'muted a member', dm: `you were given a`, color: 0xff4444 },
+    Warn: { cmd: 'was issued a warning', log: 'warned a member', dm: `you were given a warning`, color: 0xffcc00 }
+};
 async function runPunishment(interaction: ChatInputCommandInteraction, guildConfig: Document): Promise<void> {
     const { guildId, channelId, options, guild } = interaction
     const targetUser = options.getUser('target', true);
@@ -99,25 +103,23 @@ async function runPunishment(interaction: ChatInputCommandInteraction, guildConf
     }
 }
 async function withGuards(interaction: ChatInputCommandInteraction, guildConfig: WithId<Document>, restrictedToFullMod: boolean = false): Promise<InteractionResponse | void> {
-    const { member, options, } = interaction;
+    const { member, options } = interaction;
     const duration = options.getInteger('duration')
     const subcommand = options.getSubcommand(true)
-    const targetuser = options.getUser('target', true)
-    const targetmember = await interaction.guild!.members.fetch(targetuser.id);
-    const { modChannels, staffroles } = guildConfig as WithId<Document>;
+    const targetmember = options.getMember('target') as GuildMember;
+    const { modChannels: { adminChannel }, staffroles } = guildConfig as WithId<Document>;
+    if (adminChannel == "") return;
     if (subcommand == 'mute') {
-        if (duration! <= 0) {
-            return await interaction.reply({ embeds: [new EmbedBuilder({ description: '❌ Invalid duration' })], flags: MessageFlags.Ephemeral })
-        }
+        if (duration! <= 0) { return await interaction.reply({ embeds: [new EmbedBuilder({ description: '❌ Invalid duration' })], flags: MessageFlags.Ephemeral }) }
     }
-    if (targetuser.id === member?.user.id) {
+    if (targetmember.user.id === member?.user.id) {
         return await interaction.reply({ embeds: [new EmbedBuilder({ description: 'You cannot moderate yourself.' })], flags: MessageFlags.Ephemeral })
     }
-    if (targetuser?.bot) {
+    if (targetmember.user?.bot) {
         return interaction.reply({ embeds: [new EmbedBuilder({ description: 'You cannot moderate bots.' })], flags: MessageFlags.Ephemeral })
     }
-    if (restrictedToFullMod && !interaction.member?.roles.cache.has(staffroles[1])) {
-        await client.rest.post(Routes.channelMessages(modChannels.adminChannel), {
+    if (restrictedToFullMod && !(member as GuildMember).roles.cache.has(staffroles[1])) {
+        await client.rest.post(Routes.channelMessages(adminChannel), {
             body: { embeds: [new EmbedBuilder({ description: `Jr. mod ${member?.user} tried to use a mod only command.` })] }
         });
         return await interaction.reply({
@@ -125,8 +127,8 @@ async function withGuards(interaction: ChatInputCommandInteraction, guildConfig:
         })
     }
     if (targetmember?.roles.cache.some((role: Role) => staffroles.includes(role.id))) {
-        await client.rest.post(Routes.channelMessages(modChannels.adminChannel), {
-            body: { embeds: [new EmbedBuilder({ description: `<@${member?.user.id}> tried to moderate <@${targetuser!.id}>.` })] }
+        await client.rest.post(Routes.channelMessages(adminChannel), {
+            body: { embeds: [new EmbedBuilder({ description: `<@${member?.user.id}> tried to moderate <@${targetmember.user!.id}>.` })] }
         });
         return await interaction.reply({ embeds: [new EmbedBuilder({ description: `You cannot moderate other staff members. Please handle the issue with someone higher up.` })], flags: MessageFlags.Ephemeral })
 
@@ -136,20 +138,7 @@ const commands = new Collection<string, (interaction: ChatInputCommandInteractio
 const activeCooldowns = new Collection<string, number>();
 let massban = 0;
 let presenceInterval: NodeJS.Timeout;
-cron("0 0 * * 0", async () => {
-    const list = await usersCollection.find({ level: 1, totalmessages: 0, guildId: '1231453115937587270' }, { projection: { userId: 1, _id: 0 } }).toArray()
-    const ids = list.flatMap(doc => doc.userId)
-    for (const userId of ids) {
-        try {
-            await client.rest.delete(Routes.guildMember('1231453115937587270', userId))
-            await sleep(750);
-        }
-        catch (error) {
-            console.warn(`[inactive users] Could not remove ${userId}; they may no longer be in the guild`, error)
-        }
-    }
-    await usersCollection.deleteMany({ guildId: '1231453115937587270', userId: { $in: ids } })
-})
+
 commands.set('dnd', async (interaction) => {
     const { options } = interaction
     const sides = options.getInteger('sides', true)
@@ -180,14 +169,12 @@ commands.set('logos', async (interaction) => {
     return await interaction.reply({
         embeds: [new EmbedBuilder()
             .setAuthor({ name: `Guess this logo ${user.username}`, iconURL: user.avatarURL() ?? user.defaultAvatarURL })
-            .setColor(Math.floor(Math.random() * 16777215))
-        ],
+            .setColor(Math.floor(Math.random() * 16777215))],
         files: [new AttachmentBuilder(file(`./images/${brand!}`).stream(), { name: 'logo.png' })],
         components: [
             new ActionRowBuilder<ButtonBuilder>({
                 components: picks.map((opt: string) => {
-                    const name = opt.replace('.png', '')
-                    return new ButtonBuilder({ custom_id: `logos-${name}-${brand!.replace('.png', '')!}`, label: name, style: ButtonStyle.Primary })
+                    return new ButtonBuilder({ custom_id: `logos-${opt.replace('.png', '')}-${brand!.replace('.png', '')!}`, label: opt.replace('.png', ''), style: ButtonStyle.Primary })
                 })
             })]
     });
@@ -214,7 +201,7 @@ commands.set('tictactoe', async (interaction) => {
     );
     const container = new ContainerBuilder()
         .setAccentColor(0x0000ff)
-        .addTextDisplayComponents(new TextDisplayBuilder({ content: `<@${opponent}>, <@${member!.user}> wants to play tictactoe` }))
+        .addTextDisplayComponents(new TextDisplayBuilder({ content: `${opponent}, ${member!.user} wants to play tictactoe` }))
         .addActionRowComponents(rows);
     return await interaction.reply({ flags: MessageFlags.IsComponentsV2, components: [container.toJSON()] })
 });
@@ -355,7 +342,7 @@ commands.set('modlogs', async (Interaction, guildconfig) => {
     const { member, guildId, options, user, guild } = Interaction;
     const { staffroles } = guildconfig
     const targetUser = options.getUser('target', true);
-    const isAdmin = member?.roles.cache.has(staffroles[0]) || user.id == guild?.ownerId
+    const isAdmin = (member as GuildMember).roles.cache.has(staffroles[0]) || user.id == guild?.ownerId
     const { punishments } = await usersCollection.findOne({ userId: targetUser.id, guildId: guildId }, { projection: { punishments: 1 } }) as any;
     if (!punishments?.length) {
         return Interaction.reply({ embeds: [{ color: 0xf58931, description: `❌ No modlogs found for <@${targetUser!.id}>.` }] })
@@ -364,12 +351,12 @@ commands.set('modlogs', async (Interaction, guildconfig) => {
     const moderator = await client.users.fetch(p.moderatorId);
     const mins = Math.round(p.duration / 60000);
     const hours = Math.floor(mins / 60);
-    const LOG_COLORS: Record<string, number> = { Warn: 0xffcc00, Mute: 0xff4444, Ban: 0xd10000, Kick: 0x838383 };
+    const LOG_COLORS: Record<string, number> = { warn: 0xffcc00, mute: 0xff4444, ban: 0xd10000, kick: 0x838383 };
     const embed = new EmbedBuilder()
         .setColor(LOG_COLORS[p.type] ?? 0x838383)
         .setThumbnail(user.avatarURL())
         .addFields(
-            { name: '**Member:**', value: `<@${user.id}>`, inline: true },
+            { name: '**Member:**', value: `<@${targetUser.id}>`, inline: true },
             { name: '**type:**', value: `\`${p.type}\``, inline: true },
             { name: '**Active:**', value: `\`${p.active == 1 ? 'true' : 'false'}\``, inline: true },
             { name: '**Reason:**', value: `\`${p.reason}\`` },
@@ -379,20 +366,20 @@ commands.set('modlogs', async (Interaction, guildconfig) => {
         )
         .setFooter({ text: `Staff: ${moderator.username} | log ${1} of ${punishments.length} | ${new Date(p.timestamp).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Chicago' })}`, iconURL: moderator.avatarURL() ?? moderator.defaultAvatarURL });
     const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(`modlog-prev-${user.id}-${0}-${member?.user.id}`).setLabel('⬅️ Back').setStyle(ButtonStyle.Secondary).setDisabled(0 === 0),
-        new ButtonBuilder().setCustomId(`modlog-next-${user.id}-${0}-${member?.user.id}`).setLabel('Next ➡️').setStyle(ButtonStyle.Secondary).setDisabled(0 >= punishments.length - 1),
+        new ButtonBuilder().setCustomId(`modlog-prev-${targetUser.id}-${0}-${user.id}`).setLabel('⬅️ Back').setStyle(ButtonStyle.Secondary).setDisabled(0 === 0),
+        new ButtonBuilder().setCustomId(`modlog-next-${targetUser.id}-${0}-${user.id}`).setLabel('Next ➡️').setStyle(ButtonStyle.Secondary).setDisabled(0 >= punishments.length - 1),
     );
     if (isAdmin) row.addComponents(
-        new ButtonBuilder().setCustomId(`modlog-del-${user.id}-${0}-${member?.user.id}-${p._id}`).setLabel('Delete').setStyle(ButtonStyle.Danger).setDisabled(false),
+        new ButtonBuilder().setCustomId(`modlog-del-${targetUser.id}-${0}-${user.id}-${p._id}`).setLabel('Delete').setStyle(ButtonStyle.Danger).setDisabled(false),
     );
     await Interaction.reply({ embeds: [embed], components: [row] });
     setTimeout(() => {
         const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder().setCustomId(`modlog-prev-${user.id}-${0}-${member?.user.id}`).setLabel('⬅️ Back').setStyle(ButtonStyle.Secondary).setDisabled(true),
-            new ButtonBuilder().setCustomId(`modlog-next-${user.id}-${0}-${member?.user.id}`).setLabel('Next ➡️').setStyle(ButtonStyle.Secondary).setDisabled(true),
+            new ButtonBuilder().setCustomId(`modlog-prev-${targetUser.id}-${0}-${user.id}`).setLabel('⬅️ Back').setStyle(ButtonStyle.Secondary).setDisabled(true),
+            new ButtonBuilder().setCustomId(`modlog-next-${targetUser.id}-${0}-${user.id}`).setLabel('Next ➡️').setStyle(ButtonStyle.Secondary).setDisabled(true),
         );
         if (isAdmin) row.addComponents(
-            new ButtonBuilder().setCustomId(`modlog-del-${user.id}-${0}-${member?.user.id}-${p._id}`).setLabel('Delete').setStyle(ButtonStyle.Danger).setDisabled(true),
+            new ButtonBuilder().setCustomId(`modlog-del-${targetUser.id}-${0}-${user.id}-${p._id}`).setLabel('Delete').setStyle(ButtonStyle.Danger).setDisabled(true),
         );
         void Interaction.editReply({ components: [row] }).catch(() => null);
     }, 600000);
@@ -508,12 +495,12 @@ commands.set('warn', async (interaction, guildConfig) => {
 });
 commands.set('unwarn', async (interaction, guildConfig) => {
     const blocked = await withGuards(interaction, guildConfig, true)
-    if (blocked) return blocked;
+    if (blocked) return blocked
     const target = interaction.options.getUser('target', true)
-    const { punishments } = await usersCollection.findOne({ userId: target.id, guildId: interaction.guildId }, { projection: { punishments: 1 } }) as Document;
+    const { punishments } = await usersCollection.findOne({ userId: target.id, guildId: interaction.guildId }, { projection: { punishments: 1 } }) as WithId<Document>;
     const removed = punishments?.filter((p: any) => p.type === 'Warn').sort((a: any, b: any) => b.timestamp - a.timestamp)[0];
-    if (removed) { await usersCollection.updateOne({ userId: target, guildId: interaction.guildId }, { $pull: { punishments: { _id: removed._id } } as any }); }
-    return await interaction.reply({ embeds: [new EmbedBuilder({ description: removed ? `Recent warn removed from <@${target}>` : `no recent warns found for <@${target}>` })] })
+    if (removed) { await usersCollection.updateOne({ userId: target.id, guildId: interaction.guildId }, { $pull: { punishments: { _id: removed._id } } as any }); }
+    return await interaction.reply({ embeds: [new EmbedBuilder({ description: removed ? `Recent warn removed from ${target}` : `no recent warns found for ${target}` })] })
 })
 commands.set('unmute', async (interaction, guildConfig) => {
     await withGuards(interaction, guildConfig, true)
@@ -528,7 +515,7 @@ commands.set('unmute', async (interaction, guildConfig) => {
 commands.set('kick', async (interaction, guildConfig) => {
     const blocked = await withGuards(interaction, guildConfig, true);
     if (blocked) return blocked;
-    runPunishment(interaction, guildConfig).catch(console.error);
+    runPunishment(interaction, guildConfig);
 })
 commands.set('link', async (interaction) => {
     const { member, options, guildId } = interaction;
@@ -546,7 +533,29 @@ commands.set('clear', async (interaction) => {
         return await interaction.reply({ content: `Deleted ${count} messages.`, flags: MessageFlags.Ephemeral, })
     }
 })
-client.on('clientReady', async (ready) => {
+commands.set('dashboard', async (interaction) => {
+    return await interaction.reply({
+        embeds: [{ title: 'Dashboard', description: `Hello ${interaction.user}, click below to go to the bot configuration dashboard\n[dashboard](${process.env.DISCORD_REDIRECT})` }]
+    })
+})
+client.once('clientReady', async (ready) => {
+    cron("0 0 * * 0", async () => {
+        const guildlist = ready.guilds.cache.values()
+        for (const guild of guildlist) {
+            const list = await usersCollection.find({ level: 1, totalmessages: 0, guildId: guild.id }, { projection: { userId: 1, _id: 0 } }).toArray()
+            const ids = list.flatMap(doc => doc.userId)
+            for (const userId of ids) {
+                try {
+                    await client.rest.delete(Routes.guildMember(guild.id, userId))
+                    await sleep(750);
+                }
+                catch (error) {
+                    console.warn(`[inactive users] Could not remove ${userId}; they may no longer be in the guild`, error)
+                }
+            }
+            await usersCollection.deleteMany({ guildId: guild.id, userId: { $in: ids } })
+        }
+    })
     clearInterval(presenceInterval);
     presenceInterval = setInterval(() => {
         client.user?.setPresence({
@@ -567,7 +576,7 @@ client.on('clientReady', async (ready) => {
         const { id, ownerId, invites } = guild
         if (!await guildconfigs.findOne({ guildId: id })) continue;
         const guildinvites = await invites.fetch();
-        await guildconfigs.updateOne({ guildId: id }, { $set: { ownerId: ownerId, Invites: guildinvites.mapValues(i => { return { uses: i.uses, id: i.inviter!.id, code: i.code } }) } })
+        await guildconfigs.updateOne({ guildId: id }, { $set: { ownerId: ownerId, Invites: guildinvites.mapValues(i => { return { uses: i.uses, Inviterid: i.inviter!.id, code: i.code } }) } })
     }
     console.info('[Gateway] Ready')
 })
@@ -671,7 +680,7 @@ client.on('autoModerationActionExecution', async (action) => {
     }
 });
 client.on('guildCreate', async (guild) => {
-    const { id, ownerId } = guild
+    const { id, ownerId, invites } = guild
     const existing = await guildconfigs.findOne({ guildId: id });
     if (!existing) {
         await guildconfigs.insertOne(
@@ -721,12 +730,12 @@ client.on('guildCreate', async (guild) => {
                 Ban: ""
             });
     };
-    const guildinvites = await guild.invites.fetch();
-    await guildconfigs.updateOne({ guildId: id }, { $set: { ownerId: ownerId, Invites: Object.fromEntries(guildinvites.mapValues(i => { return { uses: i.uses, inviter: i.inviter!.id, code: i.code, bot: i.inviter!.bot } })) } })
+    const guildinvites = await invites.fetch();
+    await guildconfigs.updateOne({ guildId: id }, { $set: { ownerId: ownerId, Invites: Object.fromEntries(guildinvites.mapValues(i => { return { uses: i.uses, inviterId: i.inviter!.id, code: i.code, bot: i.inviter!.bot } })) } })
     const owner = await guild.fetchOwner()
     const embed = new ContainerBuilder()
         .setAccentColor(0xf03030)
-        .addTextDisplayComponents(new TextDisplayBuilder({ content: `Hello <@${owner}>, thank you for adding febot to your sever, be sure to setup your config in the [dashboard]{${process.env.DISCORD_REDIRECT}.` }))
+        .addTextDisplayComponents(new TextDisplayBuilder({ content: `Hello <@${owner}>, thank you for adding febot to your sever, be sure to setup your config in the [dashboard]{${process.env.DISCORD_REDIRECT}}.` }))
     await owner.user.send({ flags: MessageFlags.IsComponentsV2, components: [embed] })
 })
 client.on('guildDelete', async (guild) => {
@@ -738,7 +747,7 @@ client.on('guildMemberAdd', async (member) => {
     const { modChannels: { welcomeChannel, mutelogChannel }, generalchannels, Invites, verifiedRole } = await guildconfigs.findOne({ guildId: guild.id }, { projection: { modChannels: 1, staffroles: 1, generalchannels: 1, Invites: 1, verifiedRole: 1 } }) as Document;
     const currentInvites = await guild.invites.fetch();
     const invite = currentInvites.find(i => i.uses! > (Invites[i.code]?.uses || 0)) ?? Object.values(Invites)?.find((i: any) => !currentInvites.get(i!.code!)) as DbInvite ?? undefined;
-    const inviter: User | undefined | DbInvite | null = invite instanceof Invite ? invite.inviter : invite satisfies DbInvite ? invite : undefined;
+    const inviter = client.users.cache.get(invite.inviterId!) ?? undefined;
     const channel = client.channels.cache.get(welcomeChannel) as TextChannel
     const originalMessage = await channel.send({
         allowedMentions: { "parse": [] },
@@ -752,8 +761,8 @@ client.on('guildMemberAdd', async (member) => {
                         .setThumbnailAccessory(new ThumbnailBuilder({ media: { url: user.avatarURL() ?? user.defaultAvatarURL } }))
                 )
                 .addSeparatorComponents(new SeparatorBuilder({ spacing: SeparatorSpacingSize.Large }))
-                .addTextDisplayComponents(new TextDisplayBuilder({ content: subtext(`${(invite instanceof Invite || invite satisfies DbInvite) && inviter && !inviter.bot ? `Invited by: <@${inviter}> | ${invite?.code}` : 'No Invite'}`) }))
-                .addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder({ style: ButtonStyle.Danger, custom_id: `ban_${user.id}_${(invite instanceof Invite || invite satisfies DbInvite) && inviter && !inviter.bot ? invite?.code : 'none'}`, label: `🔨 ${invite ? `Ban & Delete Invite` : 'Ban'}` })))
+                .addTextDisplayComponents(new TextDisplayBuilder({ content: subtext(`${inviter && !inviter.bot ? `Invited by: ${inviter} | ${invite?.code}` : 'No Invite'}`) }))
+                .addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder({ style: ButtonStyle.Danger, custom_id: `ban_${user.id}_${inviter && !inviter.bot ? invite?.code : 'none'}`, label: `🔨 ${invite ? `Ban & Delete Invite` : 'Ban'}` })))
         ]
     }) 
     if (Date.now() - user.createdTimestamp < 172800000) {
@@ -795,12 +804,11 @@ client.on('guildMemberAdd', async (member) => {
             duplicateCounts: {},
             timestamps: [],
             lastmessage: null,
-            verified: false
         })
     } else {
-        if (guild.id == "1231453115937587270")
+        if (verifiedRole)
             await member.roles.add(verifiedRole)
-        const channel = await guild.channels.fetch(generalchannels[0]!) as TextChannel
+        const channel = guild.channels.cache.get(generalchannels[0]!) as TextChannel
         channel?.send({
             flags: MessageFlags.IsComponentsV2,
             components: [new ContainerBuilder()
@@ -822,7 +830,7 @@ client.on('guildMemberAdd', async (member) => {
                         .addTextDisplayComponents(new TextDisplayBuilder({ content: `<@${user.id}> joined the Server!\n\nDiscord Join Date: <t:${Math.floor(user.createdTimestamp / 1000)}>` }))
                         .setThumbnailAccessory(new ThumbnailBuilder({ media: { url: user.avatarURL() ?? user.defaultAvatarURL } })),
                     new SectionBuilder()
-                        .addTextDisplayComponents(new TextDisplayBuilder({ content: subtext(`${invite ? `Invited by: <@${inviter}> | ${invite?.code}` : 'No Invite'}`) }))
+                        .addTextDisplayComponents(new TextDisplayBuilder({ content: subtext(`${invite ? `Invited by: ${inviter} | ${invite?.code}` : 'No Invite'}`) }))
                         .setButtonAccessory(new ButtonBuilder({
                             style: ButtonStyle.Danger,
                             custom_id: `ban_${user.id}_${invite && inviter ? invite?.code : 'none'}`,
@@ -837,10 +845,7 @@ client.on('guildMemberAdd', async (member) => {
 client.on('guildMemberRemove', async (member) => {
     const { user, guild } = member;
     if (user.bot) { return }
-    if (member.user.id == client.user!.id) {
-        await guildconfigs.deleteOne({ guildId: guild.id });
-        await usersCollection.deleteMany({ guildId: guild.id });
-    }
+    if (member.user.id == client.user!.id) { await guildconfigs.deleteOne({ guildId: guild.id }); await usersCollection.deleteMany({ guildId: guild.id }); }
     const { modChannels: { welcomeChannel } } = await guildconfigs.findOne({ guildId: guild.id }, { projection: { modChannels: 1 } }) as Document
     await client.rest.post(Routes.channelMessages(welcomeChannel), {
         body: {
@@ -943,9 +948,10 @@ client.on('guildBanRemove', async (ban) => {
     })
 })
 client.on('inviteCreate', async (invite) => {
-    await guildconfigs.updateOne({ guildId: invite.guild!.id }, { $set: { [`Invites.${invite.code}`]: { uses: invite.uses, inviter: invite.inviter!.id, code: invite.code } } });
+    await guildconfigs.updateOne({ guildId: invite.guild!.id }, { $set: { [`Invites.${invite.code}`]: { uses: invite.uses, inviterId: invite.inviter!.id, code: invite.code } } });
 })
 client.on('inviteDelete', async (invite) => {
+    await sleep(5000)
     await guildconfigs.updateOne({ guildId: invite.guild!.id }, { $unset: { [`Invites.${invite.code}`]: "" } });
 })
 client.on('messageReactionAdd', async (reaction, user) => {
@@ -954,7 +960,10 @@ client.on('messageReactionAdd', async (reaction, user) => {
     if (!guild || user.bot) return;
     const { generalchannels, messageConfigs, verifiedRole } = await guildconfigs.findOne({ guildId: guild!.id }, { projection: { generalchannels: 1, messageConfigs: 1, verifiedRole: 1 } }) as Document
     const member = guild!.members.cache.get(user.id);
-    const entry = Object.values(messageConfigs).find((info: any) => info?.messageId === id)?.reactions!.find((e: any) => e.emoji === emoji.name);
+    const key = emoji.id ? `${emoji.name}:${emoji.id}` : emoji.name;
+    const reactions = Object.values(messageConfigs as Messageconfig).find(info => info?.messageId === id)?.reactions
+    if (!reactions) return;
+    const entry = reactions.find((e: any) => e.emoji === key);
     if (!entry) return;
     if (entry.roleId == verifiedRole) {
         if (Date.now() - member?.joinedTimestamp! < ((Math.random() + 5) * 1000)) {
@@ -987,7 +996,9 @@ client.on('messageReactionRemove', async (reaction, user) => {
     const { message: { guild, id }, emoji } = reaction;
     if (!guild || user.bot) return;
     const { messageConfigs } = await guildconfigs.findOne({ guildId: guild!.id }, { projection: { generalchannels: 1, messageConfigs: 1 } }) as Document
-    const entry = Object.values(messageConfigs).find((info: any) => info?.messageId === id)?.reactions!.find((e: any) => e.emoji === emoji.name);
+    const reactions = Object.values(messageConfigs as Messageconfig).find((info: any) => info?.messageId === id)?.reactions
+    if (!reactions) return;
+    const entry = reactions.find((e: any) => e.emoji === emoji.name);
     if (!entry) return;
     const roleIds: string[] = Array.isArray(entry.roleId) ? entry.roleId : [entry.roleId];
     const member = guild.members.cache.get(user.id);
@@ -1250,7 +1261,7 @@ client.on('guildUpdate', async (oldGuild, newGuild) => {
     else await guildconfigs.updateOne({ guildId: newGuild.id }, { $set: { ownerId: newGuild.ownerId } })
 })
 client.on('shardError', async (err, shardId) => {
-    console.error(`[root] Shard ${shardId} error`, err)
+    console.error(`[root] Shard ${shardId}:`, err)
 })
 client.on('shardDisconnect', async (event, shardId) => {
     console.info(`[root] Shard ${shardId} disconnected. Code: ${event.code}`)
@@ -1320,17 +1331,20 @@ client.on('interactionCreate', async (interaction) => {
         const { guildId, member, customId, channel, message, user, guild } = interaction
         const { modChannels, appealInvite, staffroles } = await guildconfigs.findOne({ guildId: guildId }, { projection: { modChannels: 1, appealInvite: 1, generalchannels: 1, staffroles: 1 } }) as Document
 
-        const isAdmin = member?.roles.cache.has(staffroles[0]) || user.id == guild?.ownerId
+        const isAdmin = (member as GuildMember).roles.cache.has(staffroles[0]) || user.id == guild?.ownerId
         if (customId.startsWith('ban_')) {
             const [, targetId, inviteCode] = customId.split('_');
-            if (!member?.roles.cache.has(staffroles[1]) && !isAdmin) return interaction.reply({ embeds: [new EmbedBuilder({ description: 'jrs cannot use this button.' })], flags: MessageFlags.Ephemeral })
+            if (!(member as GuildMember).roles.cache.has(staffroles[1]) && !isAdmin) return interaction.reply({ embeds: [new EmbedBuilder({ description: 'jrs cannot use this button.' })], flags: MessageFlags.Ephemeral })
             const targetUser = await client.users.fetch(targetId!)
             await guildconfigs.updateOne({ guildId: guildId }, { $set: { Ban: targetUser.id } });
             const doc = await usersCollection.findOne({ userId: targetUser!.id, guildId: guildId }, { projection: { punishments: 1 } });
             const punishments: any[] = doc?.punishments;
             if (inviteCode !== 'none') await guild?.invites.delete(inviteCode!);
-            const finalMessage = await interaction.reply({ embeds: [new EmbedBuilder().setColor(0xd10000).setAuthor({ name: `<@${targetUser.id}> was banned${inviteCode !== 'none' ? `, invite was deleted.` : '.'}`, iconURL: targetUser.avatarURL() ?? targetUser.defaultAvatarURL }).toJSON()] })
-            const newPunishment = { _id: new ObjectId(), userId: targetUser.id, moderatorId: member!.user.id, reason: 'troll', duration: 0, timestamp: Date.now(), active: 1, weight: 1, type: 'Ban', guildId, channel: channel!.id, refrence: `https://discord.com/channels/${guildId}/${channel!.id}/${finalMessage.id}`, warns: 1 };
+            const finalreply = new ContainerBuilder()
+                .setAccentColor(0xd10000)
+                .addTextDisplayComponents(new TextDisplayBuilder({ content: `${targetUser} was banned${inviteCode !== 'none' ? `, invite was deleted.` : '.'}` }))
+            const finalMessage = await interaction.reply({ flags: MessageFlags.IsComponentsV2, components: [finalreply] })
+            const newPunishment = { _id: new ObjectId(), userId: targetUser.id, moderatorId: member!.user.id, reason: 'troll', duration: 0, timestamp: Date.now(), active: 1, weight: 1, type: 'ban', guildId, channel: channel!.id, refrence: `https://discord.com/channels/${guildId}/${channel!.id}/${finalMessage.id}`, warns: 1 };
             await usersCollection.updateOne({ userId: targetUser.id, guildId: guildId }, { $push: { punishments: newPunishment as any } });
             const caseHistory = [...punishments, newPunishment].filter(r => r.type === 'Ban').slice(0, 10)
                 .map((p, i) => p.refrence ? `[Case ${i + 1}](${p.refrence})` : null).filter(Boolean);
@@ -1357,11 +1371,9 @@ client.on('interactionCreate', async (interaction) => {
                 ]
             })
 
-            const pushedbutton = message.resolveComponent(customId) as ButtonComponent;
+            const pushedbutton = message.resolveComponent(customId);
             message.components[3]!.components =
-                ButtonBuilder
-                    .from(pushedbutton.toJSON())
-                    .setLabel(inviteCode !== 'none' ? '🔨 Banned & Invite Deleted!' : '🔨 Banned!').toJSON();
+                ButtonBuilder.from(pushedbutton!.toJSON() as ButtonComponent).setLabel(inviteCode !== 'none' ? '🔨 Banned & Invite Deleted!' : '🔨 Banned!').toJSON();
             return await interaction.update({ flags: MessageFlags.IsComponentsV2, components: message.components });
         }
         else if (customId.startsWith('unban_')) {
@@ -1372,7 +1384,7 @@ client.on('interactionCreate', async (interaction) => {
             const doc = await usersCollection.findOne({ userId, guildId: guildId }, { projection: { appeals: 1 } });
             const appeals = doc?.appeals;
             if (!appeals) return interaction.reply({ content: 'I could not find any appeal entries', flags: MessageFlags.Ephemeral });
-            if (!member?.roles.cache.has(staffroles[1])) {
+            if (!(member as GuildMember)?.roles.cache.has(staffroles[1])) {
                 await client.rest.post(Routes.channelMessages(modChannels.adminChannel), { body: { embeds: [new EmbedBuilder({ description: `Letting you know <@${member?.user.id}> tried to jump the gun on an appeal.` })] } });
                 return interaction.reply({ content: 'Please wait for an admin to make a decision.', flags: MessageFlags.Ephemeral });
             }
@@ -1440,12 +1452,14 @@ client.on('interactionCreate', async (interaction) => {
             if (action === 'del') {
                 const itemObjId = ObjectId.createFromHexString(itemId!);
                 if (isNote) {
-                    const found = await usersCollection.findOne({ userId: target, guildId: guildId, 'notes._id': itemObjId }, { projection: { 'notes.$': 1 } });
+                    const found = await usersCollection.findOne({ userId: targetUser.id, guildId: guildId, 'notes._id': itemObjId }, { projection: { 'notes.$': 1 } });
                     const note = found?.notes?.[0];
-                    if (note && !isAdmin && Date.now() - note.timestamp >= 172_800_000) interaction.reply({ embeds: [new EmbedBuilder({ description: 'Contact an admin, note is too old to delete.' })] });
-                    if (note) await usersCollection.updateOne({ userId: target, guildId: guildId }, { $pull: { notes: { _id: itemObjId } } as any });
+                    if (note && !isAdmin && Date.now() - note.timestamp >= 172_800_000) {
+                        return interaction.reply({ embeds: [new EmbedBuilder({ description: 'Contact an admin, note is too old to delete.' })], flags: MessageFlags.Ephemeral });
+                    }
+                    if (note) await usersCollection.updateOne({ userId: targetUser.id, guildId: guildId }, { $pull: { notes: { _id: itemObjId } } as any });
                 } else {
-                    await usersCollection.updateOne({ userId: target, guildId: guildId }, { $pull: { punishments: { _id: itemObjId } } as any });
+                    await usersCollection.updateOne({ userId: targetUser.id, guildId: guildId }, { $pull: { punishments: { _id: itemObjId } } as any });
                 }
                 idx = Math.max(0, idx - 1);
             } else {
@@ -1476,7 +1490,7 @@ client.on('interactionCreate', async (interaction) => {
                 const doc = await usersCollection.findOne({ userId: target, guildId: guildId }, { projection: { punishments: 1 } });
                 const logs: any[] = doc?.punishments ?? [];
                 if (!logs.length) {
-                    return await interaction.reply({ embeds: [new EmbedBuilder({ description: 'All logs deleted.' })], components: [] })
+                    return await interaction.update({ embeds: [new EmbedBuilder({ description: 'All logs deleted.' })], components: [] })
                 }
                 idx = Math.min(idx, logs.length - 1);
                 const p = logs[idx];
@@ -1618,4 +1632,5 @@ client.on('interactionCreate', async (interaction) => {
         return await handler(interaction, guildConfig!)
     }
 })
+client.on('warn', (event) => { console.log(event) })
 client.login(process.env.TOKEN)
