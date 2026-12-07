@@ -12,17 +12,12 @@
   <h1 class="text-3xl font-bold text-blue-400 justify-center"> Bot Configuration</h1>
   <h2 class="text-3xl font-semibold text-red-400 justify-center">All edits are only kept locally until you hit save.
   </h2>
-      <!-- Guild Selection -->
-      <div id="guilds" class="panel flex justify-between">
-        <select id="guildSelect" class="field-full focus:ring-blue-500 focus:border-blue-500 cursor-pointer">
-          <option value="">-- Select a Guild --</option>
-        </select>
-        <span id="orText" class="text-gray-300 font-semibold py-2">- or -</span>
-        <button id="addToServerBtn" class="auth-btn bg-indigo-500 hover:bg-indigo-600">Add to Server</button>
-      </div>
-        <!-- Auth -->
+  <!-- Auth -->
         <div class="panel flex items-center justify-between">
-          <span id="authStatus" class="text-gray-300">Checking login status...</span>
+          <div class="flex min-w-0 items-center gap-2">
+            <img id="discordUserAvatar" class="hidden h-8 w-8 rounded-full object-cover" alt="" aria-hidden="true">
+            <span id="authStatus" class="text-gray-300">Checking login status...</span>
+          </div>
           <div>
             <button id="loginBtn" class="auth-btn hidden bg-indigo-500 hover:bg-indigo-600">Login with
             <p class="text-sm text-gray-400"></p>
@@ -30,7 +25,21 @@
             <button id="logoutBtn" class=" auth-btn hidden bg-gray-500 hover:bg-gray-600">Logout</button>
           </div>
       </div>
-
+      <!-- Guild Selection -->
+      <div id="guilds" class="panel space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="font-semibold text-gray-100">Choose a server</h3>
+            <p class="text-sm text-gray-400">Select an icon to load that server's configuration.</p>
+          </div>
+          <button id="addToServerBtn" class="auth-btn bg-indigo-500 hover:bg-indigo-600">Add to Server</button>
+        </div>
+        <div id="guildSelectGrid"
+          class="hidden grid max-h-80 grid-cols-2 gap-3 overflow-y-auto sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6"></div>
+        <select id="guildSelect" class="hidden" aria-hidden="true" tabindex="-1">
+          <option value="">-- Select a Guild --</option>
+        </select>
+      </div>
       <!-- Action Buttons-->
       <div class="flex justify-left flex-row items-center mt-6">
         <span id="buttoncolumnMessage" class="text-gray-400">Please select a guild or invite the bot</span>

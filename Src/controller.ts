@@ -1,4 +1,6 @@
-import type { APIEmbed, APIEmbedField, APIRole, APIRoleColors, APIUser, ComponentType as DiscordComponentType } from 'discord-api-types/v10';
+import type {
+    APIEmbed, APIEmbedField, APIRole, APIRoleColors, APIUser, AutomodRule, AutomodSettings, DiscordComponentType, GuildChannel, GuildConfigDoc, GuildSummary, MessageConfig, OptionalEmbedKey, PunishmentStage, ReactionRole, ReasonWeight, SectionType, SectionValue, V2ApiComponent, V2Kind, V2Node, V2NodeDef, XpCurveSettings
+} from './controller.types';
 
 // Only a handful of ids are needed at runtime. Importing the real enum would bundle all of
 // discord-api-types (~200 KB) into the browser script. `satisfies` makes tsc verify every
@@ -7,82 +9,6 @@ const ComponentType = {
     Button: 2, Section: 9, TextDisplay: 10, Thumbnail: 11, MediaGallery: 12, File: 13, Separator: 14, Container: 17,
 } as const satisfies Record<string, DiscordComponentType>;
 
-// --- Types -------------------------------------------------------------------
-type Role = 'owner' | 'admin' | 'mod';
-type SectionType = 'mod' | 'public' | 'reaction' | 'response' | 'automod';
-type V2Kind = 'button' | 'container' | 'section' | 'textDisplay' | 'thumbnail' | 'mediaGallery' | 'file' | 'separator';
-
-interface GuildSummary { guildId: string; name: string | null; role: Role }
-interface GuildChannel { id: string; name: string; type: number; position?: number; parent_id?: string | null; categoryName?: string }
-interface AutomodRule { id: string; name: string }
-interface ReasonWeight { reason: string; weight: number }
-interface PunishmentStage { label: string; minutes: number }
-interface XpCurveSettings { baseMultiplier: number; exponent: number; flatOffset: number; roundToNearest: number }
-interface ReactionRole { emoji: string; roleId: string }
-interface V2ApiComponent {
-    type: number;
-    id?: number;
-    accent_color?: number;
-    spacing?: number;
-    style?: number;
-    label?: string;
-    custom_id?: string;
-    url?: string;
-    sku_id?: string;
-    disabled?: boolean;
-    placeholder?: string;
-    min_values?: number;
-    max_values?: number;
-    channel_types?: number[];
-    default_values?: { type: string; id: string }[];
-    description?: string;
-    spoiler?: boolean;
-    divider?: boolean;
-    content?: string;
-    components?: V2ApiComponent[];
-    options?: { label: string; value: string; description?: string; default?: boolean; emoji?: { id?: string; name?: string } }[];
-    items?: { media?: { url?: string }; description?: string; spoiler?: boolean }[];
-    media?: { url?: string };
-    file?: { url?: string };
-    accessory?: V2ApiComponent;
-    [key: string]: unknown;
-}
-interface MessageConfig {
-    channelid?: string;
-    format: 'v1' | 'v2';
-    embeds?: APIEmbed[];
-    components?: V2ApiComponent[];
-    reactions?: ReactionRole[];
-    messageId?: string; // written by syncEmbed on the server
-}
-type AutomodSettings = {
-    messagereasonsandweights?: Record<string, ReasonWeight>;
-    automodreasonsandweights?: Record<string, ReasonWeight>;
-} & Record<string, unknown>; // the rest are flat thresholds
-interface GuildConfigDoc {
-    guildId: string;
-    name?: string | null;
-    ownerId?: string;
-    verifiedRole?: string;
-    staffroles?: string[];
-    modChannels?: Record<string, string>;
-    publicChannels?: Record<string, string>;
-    generalchannels?: string[];
-    reactions?: Record<string, string | string[]>;
-    guildRoles?: APIRole[]
-    responses?: Record<string, string>;
-    automodsettings?: AutomodSettings;
-    Stages?: PunishmentStage[];
-    baseMultiplier?: number;
-    exponent?: number;
-    flatOffset?: number;
-    roundToNearest?: number;
-    messageConfigs?: Record<string, MessageConfig>;
-    _viewerRole: Role;
-    guildChannels: GuildChannel[];
-    rules: AutomodRule[];
-    staffRoles: APIRole[]
-}
 // --- State -------------------------------------------------------------------
 let messageConfigsDraft: Record<string, MessageConfig> = {};
 const v2FileUploads = new Map<string, File>();
@@ -91,7 +17,6 @@ let currentAutomodRules: AutomodRule[] = [];
 let currentGuildRoles: APIRole[] = []
 let currentGuildChannels: GuildChannel[] = [];
 let staffRoles: APIRole[] = []
-let summary: GuildSummary | undefined = undefined
 let staffGuildSummaries: Record<string, GuildSummary> = {};
 
 function queueEmbedUpload(file: File): File {
@@ -126,6 +51,8 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const elements = {
     guildSelect: el<HTMLSelectElement>('guildSelect'),
+    guildSelectGrid: el<HTMLElement>('guildSelectGrid'),
+    discordUserAvatar: el<HTMLImageElement>('discordUserAvatar'),
     loginBtn: el<HTMLButtonElement>('loginBtn'),
     connectTwitchBtn: el<HTMLButtonElement>('connectTwitchBtn'),
     logoutBtn: el<HTMLButtonElement>('logoutBtn'),
@@ -156,11 +83,32 @@ const elements = {
     addAutomodStageBtn: el<HTMLButtonElement>('addAutomodStageBtn'),
     xpSection: el('xpSection'),
     addServerBtn: el<HTMLButtonElement>('addToServerBtn'),
-    orText: el('orText'),
     buttonColumnText: el('buttoncolumnMessage'),
-    channelsContainer: el('channelsContainer'),
-    guilds: el('guilds')
+    channelsContainer: el('channelsContainer')
 };
+function setDiscordUserAvatar(user?: APIUser) {
+    const avatar = elements.discordUserAvatar;
+    avatar.onerror = null;
+    if (!user) {
+        avatar.classList.add('hidden');
+        avatar.removeAttribute('src');
+        return;
+    }
+
+    const defaultAvatarIndex = Number((BigInt(user.id) >> 22n) % 6n);
+    const defaultAvatarUrl = `https://cdn.discordapp.com/embed/avatars/${defaultAvatarIndex}.png?size=64`;
+    if (user.avatar) {
+        const format = user.avatar.startsWith('a_') ? 'gif' : 'png';
+        avatar.onerror = () => {
+            avatar.onerror = null;
+            avatar.src = defaultAvatarUrl;
+        };
+        avatar.src = `https://cdn.discordapp.com/avatars/${encodeURIComponent(user.id)}/${encodeURIComponent(user.avatar)}.${format}?size=64`;
+    } else {
+        avatar.src = defaultAvatarUrl;
+    }
+    avatar.classList.remove('hidden');
+}
 const rolePickers = {
     admin: makeRolePicker(elements.adminRoleInput),
     mod: makeRolePicker(elements.modRoleInput),
@@ -273,7 +221,6 @@ function makeRolePicker(hiddenInput: HTMLInputElement) {
 // and hidden behind a toggle button until the user asks for it, so the form isn't
 // overwhelming for a simple "just post some text" embed.
 
-type OptionalEmbedKey = 'color' | 'url' | 'image' | 'thumbnail' | 'footer' | 'timestamp' | 'fields' | 'reactions';
 const OPTIONAL_EMBED_FIELDS: { key: OptionalEmbedKey; label: string; render: (embed: APIEmbed) => string }[] = [
         {
             key: 'color', label: 'Color', render: (embed: APIEmbed) => `
@@ -334,13 +281,6 @@ function blankEmbed(): APIEmbed { return { title: '', description: '', author: {
 // fields. This is the "typing" the tree editor is built around — adding a new
 // component kind later means adding one entry here plus its render/serialize
 // handling below, not touching the tree-walking logic itself.
-interface V2FieldDef { key: string; label: string; input: 'text' | 'textarea' | 'number' | 'checkbox' | 'select'; placeholder?: string; options?: { value: string; label: string }[] }
-interface V2NodeDef { label: string; type: number; canContain: V2Kind[]; fields: V2FieldDef[]; maxChildren?: number; list?: 'media'; hasAccessory?: boolean }
-interface V2MediaItem { url: string; description: string; spoiler: boolean }
-interface V2Node {
-    id: string; apiId?: number; kind: V2Kind; fields: Record<string, string | boolean>;
-    children: V2Node[]; accessory: V2Node | null; items: V2MediaItem[]; extra: Record<string, unknown>;
-}
 const V2_NODE_KINDS: Record<V2Kind, V2NodeDef> = {
     button: {
         label: 'Button', type: ComponentType.Button, canContain: [], fields: [
@@ -1059,7 +999,6 @@ function hasValidXpCurve(container: HTMLElement) {
         && values.exponent >= 0
         && values.roundToNearest > 0;
 }
-type SectionValue = string | number | boolean | string[];
 function getSectionValues(container: HTMLElement, type: SectionType) {
     const values: Record<string, SectionValue> = {};
     const nameSelector = type === 'automod' ? '[data-automod-name]' : '[data-channel-name]';
@@ -1224,120 +1163,188 @@ function showMessage(message: string, colorClass: string) {
 }
 // --- Guild list / selection ------------------------------------------------
 
+function createGuildAvatar(guild: GuildSummary | undefined) {
+    const avatar = document.createElement('span');
+    avatar.className = 'relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gray-600 text-lg font-semibold text-gray-200';
+    avatar.setAttribute('aria-hidden', 'true');
+    avatar.textContent = guild?.name?.trim().split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase() || '?';
+
+    if (guild?.icon) {
+        const format = guild.icon.startsWith('a_') ? 'gif' : 'png';
+        const image = document.createElement('img');
+        image.className = 'absolute inset-0 h-full w-full object-cover';
+        image.alt = '';
+        image.src = `https://cdn.discordapp.com/icons/${encodeURIComponent(guild.guildId)}/${encodeURIComponent(guild.icon)}.${format}?size=128`;
+        image.addEventListener('error', () => image.remove(), { once: true });
+        avatar.appendChild(image);
+    }
+
+    return avatar;
+}
+
+function renderGuildGrid() {
+    const { guildSelect, guildSelectGrid } = elements;
+    guildSelectGrid.replaceChildren();
+
+    const addGuildCard = (guildId: string, label: string, guild?: GuildSummary) => {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.dataset.guildId = guildId;
+        card.setAttribute('aria-pressed', String(guildId === guildSelect.value));
+        card.className = 'flex min-h-32 flex-col items-center justify-center gap-2 rounded-lg border border-gray-600 bg-gray-800 p-3 text-center text-gray-200 transition-colors hover:border-blue-400 hover:bg-gray-700 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-400';
+        card.classList.toggle('border-blue-400', guildId === guildSelect.value);
+        card.classList.toggle('bg-gray-700', guildId === guildSelect.value);
+        card.appendChild(createGuildAvatar(guild));
+
+        const name = document.createElement('span');
+        name.className = 'w-full truncate font-medium';
+        name.textContent = label;
+        card.appendChild(name);
+        if (guild) {
+            const role = document.createElement('span');
+            role.className = 'text-xs capitalize text-gray-400';
+            role.textContent = guild.role;
+            card.appendChild(role);
+        }
+        card.addEventListener('click', () => {
+            guildSelect.value = guildId;
+            renderGuildGrid();
+            guildSelectGrid.querySelector<HTMLButtonElement>(`[data-guild-id="${CSS.escape(guildId)}"]`)?.focus();
+            guildSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        guildSelectGrid.appendChild(card);
+    };
+
+    const guildSummaries = Object.values(staffGuildSummaries);
+    if (guildSummaries.length === 0) {
+        const emptyMessage = document.createElement('div');
+        emptyMessage.className = 'col-span-full py-2 text-center text-gray-400';
+        emptyMessage.textContent = 'No staff guilds available';
+        guildSelectGrid.appendChild(emptyMessage);
+        return;
+    }
+
+    guildSummaries.forEach(guild => {
+        addGuildCard(guild.guildId, guild.name ?? 'Unknown guild', guild);
+    });
+}
+
 async function refreshGuildSelect() {
-    const { guildSelect, addServerBtn, deleteConfigBtn, loginBtn, connectTwitchBtn, authStatus, logoutBtn, guilds } = elements;
+    const { guildSelect, guildSelectGrid, deleteConfigBtn, loginBtn, connectTwitchBtn, authStatus, logoutBtn } = elements;
     const selectedGuildId = guildSelect.value;
     guildSelect.innerHTML = '<option value="">-- Select a Guild --</option>';
+    staffGuildSummaries = {};
+    renderGuildGrid();
     if (new URLSearchParams(location.search).get('twitch') === 'connected') {
         showMessage('Twitch module connected.', 'bg-green-500');
         history.replaceState({}, document.title, location.pathname);
     }
     const response = await fetch(`/api/auth/me`, { credentials: 'include' });
-    const res: { user?: APIUser; guilds?: { id: string; name: string; icon: string | null }[]; staffGuilds?: Record<string, Omit<GuildSummary, 'guildId'>>; loggedIn?: boolean; twitchConnected?: boolean } = await response.json();
+    const res: { user?: APIUser; guilds?: { id: string; name: string; icon: string | null }[]; staffGuilds?: Record<string, Omit<GuildSummary, 'guildId' | 'icon'>>; loggedIn?: boolean; twitchConnected?: boolean } = await response.json();
     connectTwitchBtn.dataset.connected = String(res.twitchConnected === true);
     connectTwitchBtn.textContent = res.twitchConnected ? 'Unlink Twitch Module' : 'Connect Twitch Bot';
     if (res.user) {
-        guilds.classList.remove('hidden')
+        setDiscordUserAvatar(res.user);
+        guildSelectGrid.classList.remove('hidden');
         loginBtn.classList.add('hidden');
         logoutBtn.classList.remove('hidden');
 
-        authStatus.textContent = `Logged in as ${res.user.username}`;
+        authStatus.textContent = `${res.user.username}`;
     } else {
-        guilds.classList.add('hidden')
+        setDiscordUserAvatar();
+        guildSelectGrid.classList.add('hidden');
         loginBtn.classList.remove('hidden');
         connectTwitchBtn.classList.add('hidden');
         logoutBtn.classList.add('hidden');
-        addServerBtn.classList.remove('hidden');
         deleteConfigBtn.classList.add('hidden');
         authStatus.textContent = 'Not logged in';
         return;
     }
     try {
+        const guildIcons = new Map((res.guilds ?? []).map(guild => [guild.id, guild.icon] as const));
         const guildMap: Record<string, GuildSummary> = Object.fromEntries(
-            Object.entries(res.staffGuilds ?? {}).map(([guildId, info]) => [guildId, { guildId, ...info }])
+            Object.entries(res.staffGuilds ?? {}).map(([guildId, info]) => [
+                guildId,
+                { guildId, ...info, icon: guildIcons.get(guildId) ?? null }
+            ])
         );
         staffGuildSummaries = guildMap;
-        Object.entries(guildMap).forEach(([string, summary]) => {
+        Object.entries(guildMap).forEach(([guildId, guild]) => {
             const option = document.createElement('option');
-            option.value = string;
-            option.textContent = `${summary.name} (${summary.role})`;
+            option.value = guildId;
+            option.textContent = `${guild.name ?? 'Unknown guild'} (${guild.role})`;
             guildSelect.appendChild(option);
         })
-        if (Object.keys(guildMap).length == 0) {
-            summary = undefined;
-            showMessage('No guilds found where you hold a staff role.', 'bg-yellow-500');
+        if (Object.keys(guildMap).length === 0) {
+            renderGuildGrid();
             await loadSelectedGuild(null);
             return;
         }
-        addServerBtn.classList.remove('hidden');
-        guildSelect.value = guildMap[selectedGuildId] ? selectedGuildId : Object.keys(guildMap)[0]!;
-        summary = guildMap[guildSelect.value];
+        guildSelect.value = guildMap[selectedGuildId] ? selectedGuildId : '';
+        renderGuildGrid();
     } catch (error) {
         showMessage(`Could not reach the config API: ${errMsg(error)}`, 'bg-red-500');
         return;
     }
-    await loadSelectedGuild(guildSelect.value || null, summary);
+    await loadSelectedGuild(guildSelect.value || null);
 }
 function setGuildRoles(roles: APIRole[]) {
     rolePickers.admin.setRoles(roles);
     rolePickers.mod.setRoles(roles);
     rolePickers.jr.setRoles(roles);
 }
-async function loadSelectedGuild(guildId: string | null = null, guildconfig?: GuildSummary | undefined) {
-    const { deleteConfigBtn, addServerBtn, orText, saveConfigBtn, buttonColumnText, channelsContainer, adminRoleInput, modRoleInput, jrRoleInput, connectTwitchBtn } = elements;
-    deleteConfigBtn.classList.toggle('hidden', !guildId);
-    saveConfigBtn.classList.toggle('hidden', !guildId);
-    addServerBtn.classList.toggle('hidden', !guildId)
-    orText.classList.toggle('hidden', !guildId)
-    if (!guildId && !guildconfig) {
+async function loadSelectedGuild(guildId: string | null = null) {
+    const { deleteConfigBtn, saveConfigBtn, buttonColumnText, channelsContainer, adminRoleInput, modRoleInput, jrRoleInput, connectTwitchBtn } = elements;
+    if (!guildId) {
+        deleteConfigBtn.classList.add('hidden');
+        saveConfigBtn.classList.add('hidden');
         connectTwitchBtn.classList.add('hidden');
         currentGuildChannels = [];
         currentGuildRoles = [];
         currentAutomodRules = [];
-        addServerBtn.classList.remove('hidden');
-        orText.classList.remove('hidden');
         buttonColumnText.textContent = 'Please select a guild or invite the bot';
         channelsContainer.classList.add('hidden')
         return;
-    } else {
-        connectTwitchBtn.classList.toggle('hidden', guildconfig!.role !== 'owner');
-        if (guildconfig!.role === 'owner') {
-            const twitchResponse = await fetch(`/api/auth/me?guildId=${encodeURIComponent(guildId!)}`, { credentials: 'include', cache: 'no-store' });
-            const twitchStatus: { twitchConnected?: boolean } = await twitchResponse.json();
-            connectTwitchBtn.dataset.connected = String(twitchStatus.twitchConnected === true);
-            connectTwitchBtn.textContent = twitchStatus.twitchConnected ? 'Unlink Twitch Module' : 'Connect Twitch Bot';
-        }
-        addServerBtn.classList.add('hidden');
-        orText.classList.add('hidden');
-        channelsContainer.classList.remove('hidden')
-        saveConfigBtn.classList.remove('hidden');
-        deleteConfigBtn.classList.remove('hidden');
-        buttonColumnText.textContent = '';
-        try {
-            const res = await fetch(`/api/${encodeURIComponent(guildId!)}`, { method: 'GET', credentials: 'include', cache: 'no-store' });
-            if (!res.ok) throw new Error(`Failed to load guild ${guildId} (${res.status})`);
-            const doc: GuildConfigDoc = await res.json();
-            currentAutomodRules = doc.rules
-            currentGuildChannels = doc.guildChannels || [];
-            staffRoles = doc.staffRoles
-            currentGuildRoles = doc.guildRoles!
-            rolePickers.verified.setRoles((doc.guildRoles ?? []).filter(role => !role.managed && role.id !== guildId));
-            const canEdit = doc._viewerRole === 'admin' || doc._viewerRole === 'owner';
-            setDisabledState(saveConfigBtn, !canEdit);
-            saveConfigBtn.title = canEdit ? '' : 'Admin role required';
-            setDisabledState(deleteConfigBtn, !canEdit);
-            deleteConfigBtn.title = canEdit ? '' : 'Admin role required';
-            setGuildRoles(staffRoles)
-            renderConfig(doc);
-            adminRoleInput.value = doc.staffroles![0] ?? '';
-            modRoleInput.value = doc.staffroles![1] ?? '';
-            jrRoleInput.value = doc.staffroles![2] ?? '';
-            elements.verifiedRoleInput.value = doc.verifiedRole ?? '';
-        } catch (error) {
-            showMessage(`Failed to load config: ${errMsg(error)}`, 'bg-red-500');
-        }
     }
 
+    const guildconfig = staffGuildSummaries[guildId];
+    if (!guildconfig) {
+        showMessage(`Guild ${guildId} is no longer available. Refresh and try again.`, 'bg-red-500');
+        return;
+    }
+
+    deleteConfigBtn.classList.remove('hidden');
+    saveConfigBtn.classList.remove('hidden');
+    connectTwitchBtn.classList.toggle('hidden', guildconfig.role !== 'owner');
+    channelsContainer.classList.remove('hidden')
+    buttonColumnText.textContent = '';
+    try {
+        const res = await fetch(`/api/${encodeURIComponent(guildId)}`, { method: 'GET', credentials: 'include', cache: 'no-store' });
+        if (!res.ok) throw new Error(`Failed to load guild ${guildId} (${res.status})`);
+        const doc: GuildConfigDoc = await res.json();
+        if (guildconfig.role === 'owner') {
+            connectTwitchBtn.dataset.connected = String(doc.twitchConnected === true);
+            connectTwitchBtn.textContent = doc.twitchConnected ? 'Unlink Twitch Module' : 'Link Twitch Module';
+        }
+        currentAutomodRules = doc.rules
+        currentGuildChannels = doc.guildChannels || [];
+        staffRoles = doc.staffRoles
+        currentGuildRoles = doc.guildRoles!
+        rolePickers.verified.setRoles((doc.guildRoles ?? []).filter(role => !role.managed && role.id !== guildId));
+        const canEdit = doc._viewerRole === 'admin' || doc._viewerRole === 'owner';
+        setDisabledState(saveConfigBtn, !canEdit);
+        saveConfigBtn.title = canEdit ? '' : 'Admin role required';
+        setDisabledState(deleteConfigBtn, !canEdit);
+        deleteConfigBtn.title = canEdit ? '' : 'Admin role required';
+        setGuildRoles(staffRoles)
+        renderConfig(doc);
+        adminRoleInput.value = doc.staffroles![0] ?? '';
+        modRoleInput.value = doc.staffroles![1] ?? '';
+        jrRoleInput.value = doc.staffroles![2] ?? '';
+        elements.verifiedRoleInput.value = doc.verifiedRole ?? '';
+    } catch (error) {
+        showMessage(`Failed to load config: ${errMsg(error)}`, 'bg-red-500');
+    }
 }
 // --- Config rendering ------------------------------------------------------
 
@@ -1684,7 +1691,7 @@ function initSubtabs() {
 }
 // --- Wiring --------------------------------------------------------------------
 elements.guildSelect!.addEventListener('change', async () => {
-    await loadSelectedGuild(elements.guildSelect.value || null, staffGuildSummaries[elements.guildSelect.value]);
+    await loadSelectedGuild(elements.guildSelect.value || null);
 });
 elements.loginBtn!.addEventListener('click', () => { window.location.href = `/api/auth/discord/login`; });
 elements.connectTwitchBtn!.addEventListener('click', async () => {
@@ -1713,13 +1720,13 @@ elements.connectTwitchBtn!.addEventListener('click', async () => {
 elements.logoutBtn!.addEventListener('click', async () => {
     await fetch(`/api/auth/logout`, { method: 'POST', credentials: 'include' });
     const { loginBtn, logoutBtn, authStatus, saveConfigBtn, channelsContainer } = elements;
+    setDiscordUserAvatar();
     loginBtn.classList.remove('hidden');
     logoutBtn.classList.add('hidden');
     saveConfigBtn.classList.add('hidden');
     channelsContainer.classList.add('hidden')
     authStatus.textContent = 'Not logged in';
     elements.guildSelect!.value = '';
-    elements.guilds.classList.add('hidden')
     await refreshGuildSelect();
 });
 elements.addPublicChannelBtn.addEventListener('click', () => createChannelInput(elements.publicChannelsSection, '', '', 'public'));
@@ -1778,6 +1785,7 @@ elements.deleteConfigBtn.addEventListener('click', async () => {
     await refreshGuildSelect();
 });
 elements.addServerBtn.addEventListener('click', () => { window.open('https://discord.com/oauth2/authorize?client_id=1420927654701301951&permissions=1202859404454&integration_type=0&scope=bot+applications.commands', '_blank', 'noopener,noreferrer'); });
+window.addEventListener!('pagehide', async () => { void fetch('/api/auth/logout', { method: 'POST', credentials: 'include', keepalive: true, }); })
 initTabs();
 initSubtabs();
 await refreshGuildSelect();
