@@ -67,17 +67,13 @@ if (twitch) {
     chatClient.onMessage(async (channel, user, text) => {
 
         if (text.startsWith('!lvl')) {
-            const record = await usersCollection.findOne(
-                { twitchChannelLogin: user, guildId: twitch.guildId },
-                { projection: { xp: 1, level: 1 } },
-            ) as { xp: number; level: number } | null;
-
+            const record = await usersCollection.findOne({ twitchChannelLogin: user, guildId: twitch.guildId }, { projection: { xp: 1, level: 1 } });
             if (!record) {
                 await chatClient.say(channel, 'Your Twitch channel is not linked, please link it using /link in my server');
                 return;
             }
-
-            await chatClient.say(channel, `@${user}, your level is currently ${record.level}, with ${record.xp} xp.`);
+            const { level, xp } = record
+            await chatClient.say(channel, `@${user}, your level is currently ${level}, with ${xp} xp.`);
             return;
         }
 
@@ -87,29 +83,15 @@ if (twitch) {
         }
 
         const levelUp = await awardXp({ twitchChannelLogin: user, guildId: twitch.guildId }, twitch.guildId);
-        if (levelUp) {
-            await chatClient.say(channel, `@${user} reached level ${levelUp.level}! You are now #${levelUp.rank + 1}!`);
-        }
+        if (levelUp) { await chatClient.say(channel, `@${user} reached level ${levelUp.level}! You are now #${levelUp.rank + 1}!`); }
     })
-    chatClient.onMessageFailed((channel, reason) => {
-        console.log('[twitch] message failed', channel, reason);
-    });
-    chatClient.onMessageRatelimit((channel, message) => {
-        console.log('[twitch] ratelimited', channel, message);
-    });
+    chatClient.onMessageFailed((channel, reason) => { console.log('[twitch] message failed', channel, reason); });
+    chatClient.onMessageRatelimit((channel, message) => { console.log('[twitch] ratelimited', channel, message); });
 
     const eventSubListener = new EventSubWsListener({ apiClient });
-    eventSubListener.onStreamOnline(twitch.twitchuserid, () => {
-        if (!chatClient.isConnected && !chatClient.isConnecting) chatClient.connect();
-        console.info(`[twitch] chat connected for guild ${twitch.guildId}`);
-    });
-    eventSubListener.onStreamOffline(twitch.twitchuserid, () => {
-        chatClient.quit();
-        console.info(`[twitch] chat disconnected for guild ${twitch.guildId}`);
-    });
+    eventSubListener.onStreamOnline(twitch.twitchuserid, () => { if (!chatClient.isConnected && !chatClient.isConnecting) chatClient.connect(); console.info(`[twitch] chat connected for ${twitch.guildId}`); });
+    eventSubListener.onStreamOffline(twitch.twitchuserid, () => { chatClient.quit(); console.info(`[twitch] chat disconnected for ${twitch.guildId}`); });
     eventSubListener.start();
-} else {
-    console.info('[twitch] no Twitch account is configured');
-}
+} else { console.info('[twitch] no Twitch account is configured'); }
 
 export { authProvider, apiClient };
