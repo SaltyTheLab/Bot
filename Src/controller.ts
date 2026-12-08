@@ -17,7 +17,8 @@ let currentAutomodRules: AutomodRule[] = [];
 let currentGuildRoles: APIRole[] = []
 let currentGuildChannels: GuildChannel[] = [];
 let staffRoles: APIRole[] = []
-let staffGuildSummaries: Record<string, GuildSummary> = {};
+type GuildGridSummary = Omit<GuildSummary, 'role'> & { role: GuildSummary['role'] | 'invite'; hasConfig: boolean };
+let guildSummaries: Array<GuildGridSummary> = [];
 
 function queueEmbedUpload(file: File): File {
     const extension = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0] || '';
@@ -48,7 +49,12 @@ function initializeRolePickers() {
 }
 initializeRolePickers();
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
+const roleOrder: Record<GuildGridSummary['role'], number> = {
+    owner: 0,
+    admin: 1,
+    mod: 2,
+    invite: 3
+};
 const elements = {
     guildSelect: el<HTMLSelectElement>('guildSelect'),
     guildSelectGrid: el<HTMLElement>('guildSelectGrid'),
@@ -82,30 +88,21 @@ const elements = {
     automodStagesSection: el('automodStagesSection'),
     addAutomodStageBtn: el<HTMLButtonElement>('addAutomodStageBtn'),
     xpSection: el('xpSection'),
-    addServerBtn: el<HTMLButtonElement>('addToServerBtn'),
     buttonColumnText: el('buttoncolumnMessage'),
     channelsContainer: el('channelsContainer')
 };
 function setDiscordUserAvatar(user?: APIUser) {
     const avatar = elements.discordUserAvatar;
-    avatar.onerror = null;
     if (!user) {
         avatar.classList.add('hidden');
         avatar.removeAttribute('src');
         return;
     }
-
-    const defaultAvatarIndex = Number((BigInt(user.id) >> 22n) % 6n);
-    const defaultAvatarUrl = `https://cdn.discordapp.com/embed/avatars/${defaultAvatarIndex}.png?size=64`;
+    const defaultpfp = Number((BigInt(user.id) >> 22n) % 6n)
     if (user.avatar) {
-        const format = user.avatar.startsWith('a_') ? 'gif' : 'png';
-        avatar.onerror = () => {
-            avatar.onerror = null;
-            avatar.src = defaultAvatarUrl;
-        };
-        avatar.src = `https://cdn.discordapp.com/avatars/${encodeURIComponent(user.id)}/${encodeURIComponent(user.avatar)}.${format}?size=64`;
+        avatar.src = `https://cdn.discordapp.com/avatars/${encodeURIComponent(user.id)}/${encodeURIComponent(user.avatar)}.${user.avatar.startsWith('a_') ? 'gif' : 'png'}?size=64`;
     } else {
-        avatar.src = defaultAvatarUrl;
+        avatar.src = `https://cdn.discordapp.com/embed/avatars/${defaultpfp}.png?size=64`;
     }
     avatar.classList.remove('hidden');
 }
@@ -1163,7 +1160,7 @@ function showMessage(message: string, colorClass: string) {
 }
 // --- Guild list / selection ------------------------------------------------
 
-function createGuildAvatar(guild: GuildSummary | undefined) {
+function createGuildAvatar(guild: GuildGridSummary | undefined) {
     const avatar = document.createElement('span');
     avatar.className = 'relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gray-600 text-lg font-semibold text-gray-200';
     avatar.setAttribute('aria-hidden', 'true');
@@ -1178,44 +1175,14 @@ function createGuildAvatar(guild: GuildSummary | undefined) {
         image.addEventListener('error', () => image.remove(), { once: true });
         avatar.appendChild(image);
     }
-
+    if (guild && guild.role === "invite")
+        avatar.classList.add('grayscale')
     return avatar;
 }
 
 function renderGuildGrid() {
     const { guildSelect, guildSelectGrid } = elements;
     guildSelectGrid.replaceChildren();
-
-    const addGuildCard = (guildId: string, label: string, guild?: GuildSummary) => {
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.dataset.guildId = guildId;
-        card.setAttribute('aria-pressed', String(guildId === guildSelect.value));
-        card.className = 'flex min-h-32 flex-col items-center justify-center gap-2 rounded-lg border border-gray-600 bg-gray-800 p-3 text-center text-gray-200 transition-colors hover:border-blue-400 hover:bg-gray-700 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-400';
-        card.classList.toggle('border-blue-400', guildId === guildSelect.value);
-        card.classList.toggle('bg-gray-700', guildId === guildSelect.value);
-        card.appendChild(createGuildAvatar(guild));
-
-        const name = document.createElement('span');
-        name.className = 'w-full truncate font-medium';
-        name.textContent = label;
-        card.appendChild(name);
-        if (guild) {
-            const role = document.createElement('span');
-            role.className = 'text-xs capitalize text-gray-400';
-            role.textContent = guild.role;
-            card.appendChild(role);
-        }
-        card.addEventListener('click', () => {
-            guildSelect.value = guildId;
-            renderGuildGrid();
-            guildSelectGrid.querySelector<HTMLButtonElement>(`[data-guild-id="${CSS.escape(guildId)}"]`)?.focus();
-            guildSelect.dispatchEvent(new Event('change', { bubbles: true }));
-        });
-        guildSelectGrid.appendChild(card);
-    };
-
-    const guildSummaries = Object.values(staffGuildSummaries);
     if (guildSummaries.length === 0) {
         const emptyMessage = document.createElement('div');
         emptyMessage.className = 'col-span-full py-2 text-center text-gray-400';
@@ -1224,23 +1191,59 @@ function renderGuildGrid() {
         return;
     }
 
-    guildSummaries.forEach(guild => {
-        addGuildCard(guild.guildId, guild.name ?? 'Unknown guild', guild);
+    guildSummaries.sort((a, b) => roleOrder[a.role] - roleOrder[b.role]).forEach(guild => {
+        const inviteOnly = !guild.hasConfig;
+        const card = document.createElement(inviteOnly ? 'a' : 'button');
+        card.className = inviteOnly
+            ? 'flex min-h-32 flex-col items-center justify-center gap-2 rounded-lg border border-gray-700 bg-gray-900 p-3 text-center text-gray-400 transition-colors hover:border-gray-500 hover:bg-gray-800 focus:border-gray-500 focus:outline-none focus:ring-2 focus:ring-gray-500'
+            : 'flex min-h-32 flex-col items-center justify-center gap-2 rounded-lg border border-gray-600 bg-gray-800 p-3 text-center text-gray-200 transition-colors hover:border-blue-400 hover:bg-gray-700 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-400';
+        if (inviteOnly && card instanceof HTMLAnchorElement) {
+            card.href = `https://discord.com/oauth2/authorize?client_id=1420927654701301951&permissions=1202859404454&integration_type=0&scope=bot+applications.commands&guild_id=${guild.guildId}&disable_guild_select=true`;
+            card.target = '_blank';
+            card.rel = 'noopener noreferrer';
+            card.setAttribute('aria-label', `Add the bot to ${guild.name}`);
+        } else if (card instanceof HTMLButtonElement) {
+            card.type = 'button';
+            card.dataset.guildId = guild.guildId;
+            card.setAttribute('aria-pressed', guildSelect.value);
+            card.classList.toggle('border-blue-400', guild.guildId === guildSelect.value);
+            card.classList.toggle('bg-gray-700', guild.guildId === guildSelect.value);
+        }
+        card.appendChild(createGuildAvatar(guild));
+        const name = document.createElement('span');
+        name.className = 'w-full truncate font-medium';
+        name.textContent = guild.name ?? 'Unknown guild';
+        card.appendChild(name);
+        if (inviteOnly) {
+            const prompt = document.createElement('span');
+            prompt.className = 'text-xs text-gray-500';
+            prompt.textContent = 'Click to add bot';
+            card.appendChild(prompt);
+        } else {
+            const role = document.createElement('span');
+            role.className = 'text-xs capitalize text-gray-400';
+            role.textContent = guild.role;
+            card.appendChild(role);
+        }
+        if (card instanceof HTMLButtonElement) card.addEventListener('click', () => {
+            guildSelect.value = guild.guildId;
+            renderGuildGrid();
+            guildSelectGrid.querySelector<HTMLButtonElement>(`[data-guild-id="${CSS.escape(guild.guildId)}"]`)?.focus();
+            guildSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        guildSelectGrid.appendChild(card);
     });
 }
 
 async function refreshGuildSelect() {
     const { guildSelect, guildSelectGrid, deleteConfigBtn, loginBtn, connectTwitchBtn, authStatus, logoutBtn } = elements;
-    const selectedGuildId = guildSelect.value;
-    guildSelect.innerHTML = '<option value="">-- Select a Guild --</option>';
-    staffGuildSummaries = {};
     renderGuildGrid();
     if (new URLSearchParams(location.search).get('twitch') === 'connected') {
         showMessage('Twitch module connected.', 'bg-green-500');
         history.replaceState({}, document.title, location.pathname);
     }
     const response = await fetch(`/api/auth/me`, { credentials: 'include' });
-    const res: { user?: APIUser; guilds?: { id: string; name: string; icon: string | null }[]; staffGuilds?: Record<string, Omit<GuildSummary, 'guildId' | 'icon'>>; loggedIn?: boolean; twitchConnected?: boolean } = await response.json();
+    const res: { user?: APIUser; guilds?: Array<GuildGridSummary>; loggedIn?: boolean; twitchConnected?: boolean } = await response.json();
     connectTwitchBtn.dataset.connected = String(res.twitchConnected === true);
     connectTwitchBtn.textContent = res.twitchConnected ? 'Unlink Twitch Module' : 'Connect Twitch Bot';
     if (res.user) {
@@ -1261,26 +1264,20 @@ async function refreshGuildSelect() {
         return;
     }
     try {
-        const guildIcons = new Map((res.guilds ?? []).map(guild => [guild.id, guild.icon] as const));
-        const guildMap: Record<string, GuildSummary> = Object.fromEntries(
-            Object.entries(res.staffGuilds ?? {}).map(([guildId, info]) => [
-                guildId,
-                { guildId, ...info, icon: guildIcons.get(guildId) ?? null }
-            ])
-        );
-        staffGuildSummaries = guildMap;
-        Object.entries(guildMap).forEach(([guildId, guild]) => {
-            const option = document.createElement('option');
-            option.value = guildId;
-            option.textContent = `${guild.name ?? 'Unknown guild'} (${guild.role})`;
-            guildSelect.appendChild(option);
-        })
-        if (Object.keys(guildMap).length === 0) {
+        guildSummaries = res.guilds ?? [];
+        if (guildSummaries.length === 0) {
             renderGuildGrid();
             await loadSelectedGuild(null);
             return;
         }
-        guildSelect.value = guildMap[selectedGuildId] ? selectedGuildId : '';
+        guildSummaries.sort((a, b) => roleOrder[a.role] - roleOrder[b.role]).filter(guild => guild.hasConfig && guild.role !== 'invite').forEach(guild => {
+            const option = document.createElement('option');
+            option.value = guild.guildId;
+            option.textContent = `${guild.name ?? 'Unknown guild'} (${guild.role})`;
+            guildSelect.appendChild(option);
+        })
+        const selectedGuild = guildSummaries.find(entry => entry.guildId === guildSelect.value);
+        guildSelect.value = selectedGuild?.hasConfig && selectedGuild.role !== 'invite' ? guildSelect.value : '';
         renderGuildGrid();
     } catch (error) {
         showMessage(`Could not reach the config API: ${errMsg(error)}`, 'bg-red-500');
@@ -1307,12 +1304,11 @@ async function loadSelectedGuild(guildId: string | null = null) {
         return;
     }
 
-    const guildconfig = staffGuildSummaries[guildId];
-    if (!guildconfig) {
+    const guildconfig = guildSummaries.find(entry => entry.guildId == guildId);
+    if (!guildconfig || !guildconfig.hasConfig || guildconfig.role === 'invite') {
         showMessage(`Guild ${guildId} is no longer available. Refresh and try again.`, 'bg-red-500');
         return;
     }
-
     deleteConfigBtn.classList.remove('hidden');
     saveConfigBtn.classList.remove('hidden');
     connectTwitchBtn.classList.toggle('hidden', guildconfig.role !== 'owner');
@@ -1348,6 +1344,20 @@ async function loadSelectedGuild(guildId: string | null = null) {
 }
 // --- Config rendering ------------------------------------------------------
 
+const LOG_CHANNEL_LABELS: Record<string, string> = {
+    mutelogChannel: 'Moderation Actions Channel',
+    deletedlogChannel: 'Deleted Message Events',
+    welcomeChannel: 'User joins/leaves',
+    updatedlogChannel: 'Edited Message Events',
+    namelogChannel: 'Username change Events',
+    banlogChannel: 'Ban Events',
+    appealChannel: 'Ban Appeals Channel',
+    applicationChannel: 'Application Submitting',
+    adminChannel: 'Admin Chat',
+    applyChannel: 'Staff Applications',
+    voicelogChannel: 'Voice chat events',
+};
+
 function renderConfig(config: GuildConfigDoc) {
     const sections: Array<{ key: 'modChannels' | 'publicChannels' | 'reactions' | 'responses', elementKey: keyof typeof elements, type: SectionType }> = [
         { key: 'modChannels', elementKey: 'modChannelsSection', type: 'mod' },
@@ -1379,7 +1389,7 @@ function renderSection(container: HTMLElement, data: Record<string, unknown>, ty
             const div = document.createElement('div');
             div.classList.add('row', 'relative');
             div.innerHTML = `
-                    <span class="field-label" data-channel-name="${key}">${key}</span>
+                    <span class="field-label" data-channel-name="${key}">${LOG_CHANNEL_LABELS[key] ?? key}</span>
                     <select class="field" data-channel-id="${key}">${buildChannelOptionsHtml(data[key] as string)}</select>
                 `;
             div.querySelector('span')!.dataset.channelName = key;
@@ -1440,9 +1450,7 @@ function renderMessageReasonsWeightsSection(container: HTMLElement, buttonsConta
         });
     }
 
-    MESSAGE_REASON_CATEGORIES.forEach(c => {
-        if (active.has(c.key)) addRow(c.key, data[c.key]?.reason || '', data[c.key]?.weight ?? 1);
-    });
+    MESSAGE_REASON_CATEGORIES.forEach(c => { if (active.has(c.key)) addRow(c.key, data[c.key]?.reason || '', data[c.key]?.weight ?? 1); });
     drawButtons();
 }
 function renderEmbedSection(container: HTMLElement, messageConfigs: Record<string, MessageConfig>) {
@@ -1690,9 +1698,7 @@ function initSubtabs() {
     });
 }
 // --- Wiring --------------------------------------------------------------------
-elements.guildSelect!.addEventListener('change', async () => {
-    await loadSelectedGuild(elements.guildSelect.value || null);
-});
+elements.guildSelect!.addEventListener('change', async () => { await loadSelectedGuild(elements.guildSelect.value || null); });
 elements.loginBtn!.addEventListener('click', () => { window.location.href = `/api/auth/discord/login`; });
 elements.connectTwitchBtn!.addEventListener('click', async () => {
     if (elements.connectTwitchBtn.dataset.connected !== 'true') {
@@ -1704,8 +1710,7 @@ elements.connectTwitchBtn!.addEventListener('click', async () => {
     }
     elements.connectTwitchBtn.disabled = true;
     try {
-        const guildId = elements.guildSelect.value;
-        const response = await fetch(`/api/auth/twitch?guildId=${encodeURIComponent(guildId)}`, { method: 'DELETE', credentials: 'include' });
+        const response = await fetch(`/api/auth/twitch?guildId=${encodeURIComponent(elements.guildSelect.value)}`, { method: 'DELETE', credentials: 'include' });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || 'Could not unlink Twitch');
         elements.connectTwitchBtn.dataset.connected = 'false';
@@ -1784,7 +1789,6 @@ elements.deleteConfigBtn.addEventListener('click', async () => {
     elements.guildSelect!.value = '';
     await refreshGuildSelect();
 });
-elements.addServerBtn.addEventListener('click', () => { window.open('https://discord.com/oauth2/authorize?client_id=1420927654701301951&permissions=1202859404454&integration_type=0&scope=bot+applications.commands', '_blank', 'noopener,noreferrer'); });
 window.addEventListener!('pagehide', async () => { void fetch('/api/auth/logout', { method: 'POST', credentials: 'include', keepalive: true, }); })
 initTabs();
 initSubtabs();
