@@ -1238,6 +1238,34 @@ client.on('messageCreate', async (message) => {
         }, 86400000);
     }
 });
+client.on('messageDeleteBulk', async (messages) => {
+    messages.forEach(async (deletedData) => {
+        const { id, channelId, guildId, stickers, attachments, author, content, guild } = deletedData;
+        if (deletedData.partial || !author || author.bot) return;
+        const imageAttachments = attachments.filter(att => att.contentType?.startsWith('image/')).map(att => att.proxyURL);
+        const { modChannels: { deletedlogChannel } } = await guildconfigs.findOne({ guildId }, { projection: { modChannels: 1 } }) as Document;
+        const container = new ContainerBuilder()
+            .setAccentColor(0xf03030)
+            .addSectionComponents({
+                type: ComponentType.Section,
+                components: [{
+                    type: ComponentType.TextDisplay, content: `Message by ${author} was deleted in <#${channelId}>\n\n${content || 'No text content'}`
+                }],
+                accessory: { type: ComponentType.Thumbnail, media: { url: author.avatarURL() ?? author.defaultAvatarURL } }
+            })
+        if (stickers.size > 0) {
+            container.addTextDisplayComponents(new TextDisplayBuilder({ content: 'stickers deleted:' }))
+            container.addMediaGalleryComponents(new MediaGalleryBuilder({ items: [{ media: { url: stickers.first()!.url } }] }))
+        }
+        if (imageAttachments.length > 0) {
+            container.addTextDisplayComponents(new TextDisplayBuilder({ content: 'Images deleted:' }))
+            container.addMediaGalleryComponents(new MediaGalleryBuilder({ items: imageAttachments.map(url => ({ media: { url } })) }));
+        }
+        container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>({ components: [new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(`https://discord.com/channels/${guildId}/${channelId}/${id}`).setLabel('Event link')] }))
+        const channel = guild?.channels.cache.get(deletedlogChannel) as TextChannel
+        await channel?.send({ flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } })
+    })
+})
 client.on('voiceStateUpdate', async (oldState, newState) => {
     const { guild, channelId, member } = newState;
     const { modChannels: { voicelogChannel } } = await guildconfigs.findOne({ guildId: guild.id }, { projection: { modChannels: 1 } }) as Document
