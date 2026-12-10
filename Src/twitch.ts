@@ -3,7 +3,7 @@ import { RefreshingAuthProvider } from '@twurple/auth';
 import { ChatClient, type ChatMessage } from '@twurple/chat';
 import { EventSubWsListener } from '@twurple/eventsub-ws';
 import { createHash } from 'node:crypto';
-import { guildconfigs, twitchAutomod, twitchconfig, usersCollection } from './Database';
+import { guildconfigs, twitchconfig, usersCollection } from './Database';
 import awardXp from './xp';
 
 const requiredScopes = [
@@ -15,6 +15,13 @@ const requiredScopes = [
 ];
 
 type TwitchModerationConfig = {
+    twitchAutomodSettings?: {
+        messagereasonsandweights?: Record<string, { reason: string; weight: number }>;
+        Duplicatespamthreshold?: number;
+        spamthreshold?: number;
+        capsthreshold?: number;
+        stages?: { label: string; minutes: number }[];
+    };
     automodsettings?: {
         messagereasonsandweights?: Record<string, { reason: string; weight: number }>;
         Duplicatespamthreshold?: number;
@@ -28,7 +35,6 @@ const moderationQueues = new Map<string, Promise<void>>();
 
 async function moderateTwitchMessage(
     channel: string,
-    user: string,
     text: string,
     message: ChatMessage,
     guildId: string,
@@ -42,7 +48,7 @@ async function moderateTwitchMessage(
     await previous;
 
     try {
-        return await scanTwitchMessage(channel, user, text, message, guildId, broadcasterId);
+        return await scanTwitchMessage(channel, text, message, guildId, broadcasterId);
     } finally {
         release();
         if (moderationQueues.get(queueKey) === queued) moderationQueues.delete(queueKey);
@@ -51,18 +57,26 @@ async function moderateTwitchMessage(
 
 async function scanTwitchMessage(
     channel: string,
-    user: string,
     text: string,
     message: ChatMessage,
     guildId: string,
     broadcasterId: string,
 ): Promise<boolean> {
+    if (message.userInfo.isMod || message.userInfo.isBroadcaster || message.userInfo.userId === broadcasterId) return false;
+
     const config = await guildconfigs.findOne({ guildId }, {
-        projection: { automodsettings: 1, Stages: 1 },
+        projection: { twitchAutomodSettings: 1, automodsettings: 1, Stages: 1 },
     }) as TwitchModerationConfig | null;
     if (!config) return false;
 
-    const settings = config.automodsettings ?? {};
+    const settings = config.twitchAutomodSettings ?? {
+        ...config.automodsettings,
+        messagereasonsandweights: Object.fromEntries(
+            Object.entries(config.automodsettings?.messagereasonsandweights ?? {})
+                .filter(([category]) => ['duplicateSpam', 'generalspam', 'capSpam'].includes(category)),
+        ),
+        stages: config.Stages,
+    };
     const reasonWeights = settings.messagereasonsandweights ?? {};
     const supportedCategories = ['duplicateSpam', 'generalspam', 'capSpam'];
     if (!supportedCategories.some(category => category in reasonWeights)) return false;
@@ -76,8 +90,8 @@ async function scanTwitchMessage(
     const spamThreshold = settings.spamthreshold ?? 4;
     const capsThreshold = settings.capsthreshold ?? 0.7;
 
-    const state = await twitchAutomod.findOneAndUpdate(
-        { twitchUserId: message.userInfo.userId, guildId },
+    const state = await usersCollection.findOneAndUpdate(
+        { twitchId: message.userInfo.userId, guildId },
         [
             {
                 $set: {
@@ -155,7 +169,7 @@ async function scanTwitchMessage(
             .reduce((sum: number, punishment: { weight?: number }) => sum + (punishment.weight || 1), 0)
         : 0;
     const totalWarnings = activeWarningWeight + totalWeight;
-    const stages = config.Stages?.length ? config.Stages : [{ label: 'Warning', minutes: 0 }];
+    const stages = settings.stages?.length ? settings.stages : [{ label: 'Warning', minutes: 0 }];
     const stage = stages[Math.min(Math.max(Math.ceil(totalWarnings) - 1, 0), stages.length - 1)]!;
 
     await apiClient.asIntent(['api'], async api => {
@@ -169,26 +183,6 @@ async function scanTwitchMessage(
             await api.moderation.warnUser(broadcasterId, message.userInfo.userId, reason);
         }
     });
-
-    await twitchAutomod.updateOne(
-        { twitchUserId: message.userInfo.userId, guildId },
-        [{
-            $set: {
-                twitchPunishments: {
-                    $slice: [
-                        {
-                            $concatArrays: [
-                                { $ifNull: ['$twitchPunishments', []] },
-                                [{ timestamp: now, weight: totalWeight, reason, label: stage.label }],
-                            ],
-                        },
-                        -50,
-                    ],
-                },
-            },
-        }],
-    );
-
     try {
         await apiClient.asIntent(['api'], api => api.moderation.deleteChatMessages(broadcasterId, message.id));
     } catch (error) {
@@ -274,7 +268,7 @@ if (twitch) {
                 await chatClient.say(channel, 'I have a discord at https://discord.gg/f7ru3KcPy5');
                 return;
             }
-            if (await moderateTwitchMessage(channel, user, text, message, twitch.guildId, twitch.twitchuserid)) return;
+            if (await moderateTwitchMessage(channel, text, message, twitch.guildId, twitch.twitchuserid)) return;
             const levelUp = await awardXp({ twitchChannelLogin: user, guildId: twitch.guildId }, twitch.guildId);
             if (levelUp) { await chatClient.say(channel, `@${user} reached level ${levelUp.level}! You are now #${levelUp.rank + 1}!`); }
         } catch (error) {
