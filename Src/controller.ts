@@ -73,6 +73,9 @@ const elements = {
     jrRoleInput: el<HTMLInputElement>('jrRoleInput'),
     verifiedRoleInput: el<HTMLInputElement>('verifiedRoleInput'),
     automodSection: el('AutomodSection'),
+    twitchAutomodSection: el('twitchAutomodSection'),
+    twitchMessageReasonsWeightsSection: el('twitchMessageReasonsWeightsSection'),
+    twitchAddMessageReasonButtons: el('twitchAddMessageReasonButtons'),
     addPublicChannelBtn: el('addPublicChannelBtn'),
     EmbedSection: el('embedContentSection'),
     addMediaBtn: el<HTMLButtonElement>('addMediaBtn'),
@@ -893,6 +896,14 @@ const MESSAGE_REASON_CATEGORIES: {key: string, label: string}[] = [
     { key: 'capSpam', label: 'Excessive Caps' },
     { key: 'maskedLinks', label: 'Masked Links' },
 ];
+const TWITCH_MESSAGE_REASON_KEYS = new Set(['duplicateSpam', 'generalspam', 'capSpam']);
+const TWITCH_AUTOMOD_THRESHOLD_KEYS = new Set(['Duplicatespamthreshold', 'spamthreshold', 'capsthreshold']);
+const AUTOMOD_THRESHOLD_LABELS: Record<string, string> = {
+    Duplicatespamthreshold: 'Duplicate message threshold',
+    spamthreshold: 'Messages per 8 seconds',
+    capsthreshold: 'Uppercase ratio',
+    messagethreshold: 'Message threshold',
+};
 function getMessageReasonsWeightsValues(container: HTMLElement) {
     const result: Record<string, ReasonWeight> = {};
     container.querySelectorAll<HTMLElement>('[data-mrw-key]').forEach(row => {
@@ -1131,14 +1142,20 @@ function confirmModal(message: string) {
     });
 }
 function getFormValues() {
-    const { modChannelsSection, publicChannelsSection, GeneralChannelsSection, reactionsSection, automodSection, Responses, adminRoleInput, modRoleInput, jrRoleInput, verifiedRoleInput, reasonsWeightsSection, messageReasonsWeightsSection, } = elements;
+    const { modChannelsSection, publicChannelsSection, GeneralChannelsSection, reactionsSection, automodSection, twitchAutomodSection, Responses, adminRoleInput, modRoleInput, jrRoleInput, verifiedRoleInput, reasonsWeightsSection, messageReasonsWeightsSection, twitchMessageReasonsWeightsSection } = elements;
 
     const modChannels = getSectionValues(modChannelsSection, 'mod');
     const publicChannels = getSectionValues(publicChannelsSection, 'public');
     const generalchannels = getArraySectionValues(GeneralChannelsSection);
     const reactions = getSectionValues(reactionsSection, 'reaction');
-    const automodThresholds = getSectionValues(automodSection, 'automod');
-    const messagereasonsandweights = getMessageReasonsWeightsValues(messageReasonsWeightsSection);
+    const automodThresholds = {
+        ...getSectionValues(automodSection, 'automod'),
+        ...getSectionValues(twitchAutomodSection, 'automod'),
+    };
+    const messagereasonsandweights = {
+        ...getMessageReasonsWeightsValues(messageReasonsWeightsSection),
+        ...getMessageReasonsWeightsValues(twitchMessageReasonsWeightsSection),
+    };
     const automodreasonsandweights = getReasonsAndWeightsValues(reasonsWeightsSection);
     const responses = getSectionValues(Responses, 'response');
     const staffroles = [adminRoleInput.value.trim(), modRoleInput.value.trim(), jrRoleInput.value.trim()];
@@ -1370,12 +1387,39 @@ function renderConfig(config: GuildConfigDoc) {
     })
     // automodsettings is now consolidated: flat thresholds + two nested reason/weight maps.
     const { messagereasonsandweights, automodreasonsandweights, ...automodThresholds } = config.automodsettings ?? ({} as AutomodSettings);
-    renderSection(elements.automodSection, automodThresholds, 'automod');
+    const twitchThresholds = {
+        Duplicatespamthreshold: automodThresholds.Duplicatespamthreshold ?? 3,
+        spamthreshold: automodThresholds.spamthreshold ?? 4,
+        capsthreshold: automodThresholds.capsthreshold ?? 0.7,
+    };
+    const generalThresholds = Object.fromEntries(
+        Object.entries(automodThresholds).filter(([key]) => !TWITCH_AUTOMOD_THRESHOLD_KEYS.has(key)),
+    );
+    renderSection(elements.automodSection, generalThresholds, 'automod');
+    renderSection(elements.twitchAutomodSection, twitchThresholds, 'automod');
     elements.automodStagesSection.innerHTML = '';
     const stages = config.Stages?.length ? config.Stages : [{ label: 'Warning', minutes: 0 }];
     stages.forEach(stage => createAutomodStageInput(elements.automodStagesSection, stage));
     renderXpCurveSection(elements.xpSection, config);
-    renderMessageReasonsWeightsSection(elements.messageReasonsWeightsSection, elements.addMessageReasonButtons, messagereasonsandweights || {});
+    const messageReasons = messagereasonsandweights || {};
+    const twitchMessageReasons = Object.fromEntries(
+        Object.entries(messageReasons).filter(([key]) => TWITCH_MESSAGE_REASON_KEYS.has(key)),
+    );
+    const otherMessageReasons = Object.fromEntries(
+        Object.entries(messageReasons).filter(([key]) => !TWITCH_MESSAGE_REASON_KEYS.has(key)),
+    );
+    renderMessageReasonsWeightsSection(
+        elements.messageReasonsWeightsSection,
+        elements.addMessageReasonButtons,
+        otherMessageReasons,
+        MESSAGE_REASON_CATEGORIES.filter(category => !TWITCH_MESSAGE_REASON_KEYS.has(category.key)),
+    );
+    renderMessageReasonsWeightsSection(
+        elements.twitchMessageReasonsWeightsSection,
+        elements.twitchAddMessageReasonButtons,
+        twitchMessageReasons,
+        MESSAGE_REASON_CATEGORIES.filter(category => TWITCH_MESSAGE_REASON_KEYS.has(category.key)),
+    );
     renderReasonsAndWeightsSection(elements.reasonsWeightsSection, automodreasonsandweights, currentAutomodRules);
     renderArraySection(elements.GeneralChannelsSection, config.generalchannels || []);
     renderEmbedSection(elements.EmbedSection, config.messageConfigs || {});
@@ -1397,9 +1441,16 @@ function renderSection(container: HTMLElement, data: Record<string, unknown>, ty
         } else if (type === 'automod') {
             const div = document.createElement('div');
             div.classList.add('row', 'relative');
+            const label = AUTOMOD_THRESHOLD_LABELS[key] ?? key;
+            const twitchThreshold = TWITCH_AUTOMOD_THRESHOLD_KEYS.has(key);
+            const capThreshold = key === 'capsthreshold';
+            const min = capThreshold || key === 'mediathreshold' ? '0' : '1';
+            const input = twitchThreshold
+                ? `<input type="number" value="${data[key] ?? ''}" min="${min}" ${capThreshold ? 'max="1" step="any"' : 'step="1"'} required class="field" data-automod-value="">`
+                : `<input type="text" value="${data[key] ?? ''}" class="field" data-automod-value="">`;
             div.innerHTML = `
-                    <span class="field-label" data-automod-name="${key}">${key}</span>
-                    <input type="text" value="${data[key]}" class="field" data-automod-value="">
+                    <span class="field-label" data-automod-name="${key}">${label}</span>
+                    ${input}
                 `;
             container.appendChild(div);
         } else {
@@ -1413,12 +1464,17 @@ function renderReasonsAndWeightsSection(container: HTMLElement, reasonsandweight
         createReasonWeightInput(container, ruleOptions, key, obj.reason, obj.weight)
     );
 }
-function renderMessageReasonsWeightsSection(container: HTMLElement, buttonsContainer: HTMLElement, data: Record<string, ReasonWeight>) {
+function renderMessageReasonsWeightsSection(
+    container: HTMLElement,
+    buttonsContainer: HTMLElement,
+    data: Record<string, ReasonWeight>,
+    categories: { key: string; label: string }[] = MESSAGE_REASON_CATEGORIES,
+) {
     container.innerHTML = '';
     const active = new Set(Object.keys(data || {}));
 
     function addRow(key: string, reason = '', weight = 1) {
-        const cat = MESSAGE_REASON_CATEGORIES.find(c => c.key === key);
+        const cat = categories.find(c => c.key === key);
         const div = document.createElement('div');
         div.classList.add('flex', 'items-center', 'gap-2');
         div.dataset.mrwKey = key;
@@ -1436,7 +1492,7 @@ function renderMessageReasonsWeightsSection(container: HTMLElement, buttonsConta
     }
 
     function drawButtons() {
-        buttonsContainer.innerHTML = MESSAGE_REASON_CATEGORIES
+        buttonsContainer.innerHTML = categories
             .filter(c => !active.has(c.key))
             .map(c => `<button type="button" class="add-btn" data-add-message-reason="${c.key}">+ ${c.label}</button>`)
             .join('');
@@ -1450,7 +1506,7 @@ function renderMessageReasonsWeightsSection(container: HTMLElement, buttonsConta
         });
     }
 
-    MESSAGE_REASON_CATEGORIES.forEach(c => { if (active.has(c.key)) addRow(c.key, data[c.key]?.reason || '', data[c.key]?.weight ?? 1); });
+    categories.forEach(c => { if (active.has(c.key)) addRow(c.key, data[c.key]?.reason || '', data[c.key]?.weight ?? 1); });
     drawButtons();
 }
 function renderEmbedSection(container: HTMLElement, messageConfigs: Record<string, MessageConfig>) {
@@ -1749,6 +1805,13 @@ elements.addStringBtn.addEventListener('click', () => createChannelInput(element
 elements.addReasonWeightBtn.addEventListener('click', () => createReasonWeightInput(elements.reasonsWeightsSection, currentAutomodRules, '', '', 1));
 elements.addAutomodStageBtn.addEventListener('click', () => createAutomodStageInput(elements.automodStagesSection, { label: '', minutes: 0 }));
 elements.saveConfigBtn.addEventListener('click', async () => {
+    const invalidAutomodInput = [...elements.twitchAutomodSection.querySelectorAll<HTMLInputElement>('[data-automod-value]')]
+        .find(input => !input.value.trim() || !input.checkValidity());
+    if (invalidAutomodInput) {
+        invalidAutomodInput.reportValidity();
+        showMessage('AutoMod thresholds must be valid numbers within their allowed ranges.', 'bg-red-500');
+        return;
+    }
     if (!elements.adminRoleInput!.value.trim() || !elements.modRoleInput!.value.trim()) {
         showMessage('Admin and Mod Role IDs are both required (Staff Roles tab).', 'bg-red-500');
         return;
@@ -1789,7 +1852,6 @@ elements.deleteConfigBtn.addEventListener('click', async () => {
     elements.guildSelect!.value = '';
     await refreshGuildSelect();
 });
-window.addEventListener!('pagehide', async () => { void fetch('/api/auth/logout', { method: 'POST', credentials: 'include', keepalive: true, }); })
 initTabs();
 initSubtabs();
 await refreshGuildSelect();

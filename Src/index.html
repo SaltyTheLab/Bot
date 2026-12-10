@@ -112,6 +112,8 @@
               <div class="flex border-b border-gray-600">
                 <button id="automodSettingsSubtab" class="subtab-btn tab-btn tab-btn-active"
                   data-subtarget="automodSettingsSubcontent">General Settings</button>
+                <button id="twitchAutoModSubtab" class="subtab-btn tab-btn"
+                  data-subtarget="twitchAutoModSubcontent">Twitch Chat</button>
                 <button id="automodMessageWeightsSubtab" class="subtab-btn tab-btn"
                   data-subtarget="automodMessageWeightsSubcontent">Message Reasons &amp;
                   Weights</button>
@@ -124,9 +126,15 @@
           <div id="automodSettingsSubcontent" class="subtab-content space-y-4">
             <div id="AutomodSection"></div>
           </div>
+  <div id="twitchAutoModSubcontent" class="subtab-content space-y-4 hidden">
+    <p class="text-sm text-gray-400">Twitch chat checks cover duplicate messages, rapid messages, and excessive caps. These thresholds, message reasons and weights, and punishment stages are shared with Discord AutoMod.</p>
+    <div id="twitchAutomodSection" class="space-y-2"></div>
+    <div id="twitchMessageReasonsWeightsSection" class="space-y-2"></div>
+    <div id="twitchAddMessageReasonButtons" class="flex gap-2 flex-wrap"></div>
+  </div>
   <div id="automodMessageWeightsSubcontent" class="subtab-content space-y-4 hidden">
     <p class="text-sm text-gray-400">Only active categories are enforced. Add a category to enable it and set its
-      reason/weight; remove it to disable that check entirely.</p>
+      reason/weight; remove it to disable that check entirely. Twitch-supported checks are configured in Twitch Chat.</p>
     <div id="messageReasonsWeightsSection" class="space-y-2"></div>
     <div id="addMessageReasonButtons" class="flex gap-2 flex-wrap"></div>
   </div>
