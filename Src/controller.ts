@@ -1,14 +1,5 @@
-import type {
-    APIEmbed, APIEmbedField, APIRole, APIRoleColors, APIUser, AutomodRule, AutomodSettings, DiscordComponentType, GuildChannel, GuildConfigDoc, GuildSummary, MessageConfig, OptionalEmbedKey, PunishmentStage, ReactionRole, ReasonWeight, SectionType, SectionValue, V2ApiComponent, V2Kind, V2Node, V2NodeDef, XpCurveSettings
-} from './controller.types';
-
-// Only a handful of ids are needed at runtime. Importing the real enum would bundle all of
-// discord-api-types (~200 KB) into the browser script. `satisfies` makes tsc verify every
-// number below is a genuine ComponentType value, so this can't silently drift.
-const ComponentType = {
-    Button: 2, Section: 9, TextDisplay: 10, Thumbnail: 11, MediaGallery: 12, File: 13, Separator: 14, Container: 17,
-} as const satisfies Record<string, DiscordComponentType>;
-
+import type { AutomodRule, AutomodSettings, GuildChannel, GuildConfigDoc, GuildGridSummary, MessageConfig, PunishmentStage, ReactionRole, ReasonWeight, SectionType, SectionValue, V2ApiComponent, V2ComponentDef, V2ContainerChild, V2Kind, XpCurveSettings } from './controller.types';
+import { type APIEmbed, type APIEmbedField, type APIRole, type APIRoleColors, type APIUser, type APITextDisplayComponent, type APIThumbnailComponent, ComponentType } from 'discord-api-types/v10';
 // --- State -------------------------------------------------------------------
 let messageConfigsDraft: Record<string, MessageConfig> = {};
 const v2FileUploads = new Map<string, File>();
@@ -17,9 +8,7 @@ let currentAutomodRules: AutomodRule[] = [];
 let currentGuildRoles: APIRole[] = []
 let currentGuildChannels: GuildChannel[] = [];
 let staffRoles: APIRole[] = []
-type GuildGridSummary = Omit<GuildSummary, 'role'> & { role: GuildSummary['role'] | 'invite'; hasConfig: boolean };
 let guildSummaries: Array<GuildGridSummary> = [];
-
 function queueEmbedUpload(file: File): File {
     const extension = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0] || '';
     const upload = new File([file], `embed-${crypto.randomUUID()}${extension}`, { type: file.type });
@@ -39,6 +28,13 @@ function el<T extends HTMLElement = HTMLElement>(id: string): T {
     if (!node) throw new Error(`#${id} not found in index.html`);
     return node as T;
 }
+function cloneTemplateElement(id: string): HTMLElement {
+    const template = el(id);
+    if (!(template instanceof HTMLTemplateElement)) throw new Error(`#${id} must be an HTML template.`);
+    const element = template.content.firstElementChild?.cloneNode(true);
+    if (!(element instanceof HTMLElement)) throw new Error(`#${id} must contain an HTML element.`);
+    return element;
+}
 function initializeRolePickers() {
     const template = el<HTMLTemplateElement>('rolePickerTemplate');
     document.querySelectorAll<HTMLElement>('[data-role-picker-input]').forEach(target => {
@@ -49,15 +45,18 @@ function initializeRolePickers() {
 }
 initializeRolePickers();
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const roleOrder: Record<GuildGridSummary['role'], number> = {
-    owner: 0,
-    admin: 1,
-    mod: 2,
-    invite: 3
-};
+function getGuildRoleOrder(role: GuildGridSummary['role']): number {
+    const template = document.getElementById('guildRoleOrder');
+    if (!(template instanceof HTMLTemplateElement)) throw new Error('Missing guild role ordering markup.');
+    const entry = Array.from(template.content.querySelectorAll<HTMLElement>('[data-guild-role]'))
+        .find(item => item.dataset.guildRole === role);
+    const order = Number(entry?.dataset.order);
+    if (!entry || !Number.isFinite(order)) throw new Error(`Missing display order for guild role "${role}".`);
+    return order;
+}
 const elements = {
     guildSelect: el<HTMLSelectElement>('guildSelect'),
-    guildSelectGrid: el<HTMLElement>('guildSelectGrid'),
+    guildSelectGrid: el('guildSelectGrid'),
     discordUserAvatar: el<HTMLImageElement>('discordUserAvatar'),
     loginBtn: el<HTMLButtonElement>('loginBtn'),
     connectTwitchBtn: el<HTMLButtonElement>('connectTwitchBtn'),
@@ -73,6 +72,8 @@ const elements = {
     jrRoleInput: el<HTMLInputElement>('jrRoleInput'),
     verifiedRoleInput: el<HTMLInputElement>('verifiedRoleInput'),
     automodSection: el('AutomodSection'),
+    twitchModuleLinkNotice: el('twitchModuleLinkNotice'),
+    twitchAutoModSettings: el('twitchAutoModSettings'),
     twitchAutomodSection: el('twitchAutomodSection'),
     twitchMessageReasonsWeightsSection: el('twitchMessageReasonsWeightsSection'),
     twitchAddMessageReasonButtons: el('twitchAddMessageReasonButtons'),
@@ -90,10 +91,18 @@ const elements = {
     addMessageReasonButtons: el('addMessageReasonButtons'),
     automodStagesSection: el('automodStagesSection'),
     addAutomodStageBtn: el<HTMLButtonElement>('addAutomodStageBtn'),
+    twitchAutomodStagesSection: el('twitchAutomodStagesSection'),
+    addTwitchAutomodStageBtn: el<HTMLButtonElement>('addTwitchAutomodStageBtn'),
     xpSection: el('xpSection'),
     buttonColumnText: el('buttoncolumnMessage'),
     channelsContainer: el('channelsContainer')
 };
+function setTwitchSettingsAvailability(isConnected: boolean) {
+    elements.twitchModuleLinkNotice.classList.toggle('hidden', isConnected);
+    elements.twitchAutoModSettings.classList.toggle('hidden', !isConnected);
+    elements.connectTwitchBtn.textContent = isConnected ? 'Unlink Twitch Chat Module' : 'Link Twitch Chat Module';
+    elements.connectTwitchBtn.dataset.connected = String(isConnected);
+}
 function setDiscordUserAvatar(user?: APIUser) {
     const avatar = elements.discordUserAvatar;
     if (!user) {
@@ -115,8 +124,6 @@ const rolePickers = {
     jr: makeRolePicker(elements.jrRoleInput),
     verified: makeRolePicker(elements.verifiedRoleInput),
 };
-
-
 function setDisabledState(el: HTMLButtonElement | HTMLSelectElement, isDisabled: boolean) {
     el.disabled = isDisabled;
     el.classList.toggle('cursor-not-allowed', isDisabled);
@@ -221,83 +228,71 @@ function makeRolePicker(hiddenInput: HTMLInputElement) {
 // and hidden behind a toggle button until the user asks for it, so the form isn't
 // overwhelming for a simple "just post some text" embed.
 
-const OPTIONAL_EMBED_FIELDS: { key: OptionalEmbedKey; label: string; render: (embed: APIEmbed) => string }[] = [
-        {
-            key: 'color', label: 'Color', render: (embed: APIEmbed) => `
-            <span class="field-label">Color (hex, e.g. #5865F2)</span>
-            <input type="text" class="field" data-embed-field="color" value="${intColorToHex(embed.color)}" placeholder="#5865F2">`,
-        },
-        {
-            key: 'url', label: 'URL', render: (embed: APIEmbed) => `
-            <span class="field-label">Title Link URL</span>
-            <input type="text" class="field" data-embed-field="url" value="${embed.url || ''}" placeholder="https://...">`,
-        },
-        {
-            key: 'image', label: 'Image', render: (embed: APIEmbed) => `
-            <span class="field-label">Image URL</span>
-            <input type="text" class="field" data-embed-field="image" value="${embed.image?.url || ''}" placeholder="https://...">
-            <input type="file" class="field" accept="image/*" data-embed-image-upload="image">`,
-        },
-        {
-            key: 'thumbnail', label: 'Thumbnail', render: (embed: APIEmbed) => `
-            <span class="field-label">Thumbnail URL</span>
-            <input type="text" class="field" data-embed-field="thumbnail" value="${embed.thumbnail?.url || ''}" placeholder="https://...">
-            <input type="file" class="field" accept="image/*" data-embed-image-upload="thumbnail">`,
-        },
-        {
-            key: 'footer', label: 'Footer', render: (embed: APIEmbed) => `
-            <span class="field-label">Footer Text</span>
-            <input type="text" class="field" data-embed-field="footerText" value="${embed.footer?.text || ''}">
-            <div></div>
-            <span class="field-label">Icon URL</span>
-            <input type="text" class="field" data-embed-field="footerIcon" value="${embed.footer?.icon_url || ''}" placeholder="https://...">`,
-        },
-        {
-            key: 'timestamp', label: 'Timestamp', render: (embed: APIEmbed) => `
-            <span class="flex items-center gap-2 text-gray-300">
-                <input type="checkbox" data-embed-field="timestamp" ${embed.timestamp ? 'checked' : ''}>
-                Stamp with the time this embed is saved
-            </span>`,
-        },
-        {
-            key: 'fields', label: 'Fields', render: () => `
-            <span class="field-label">Fields</span>
-            <div data-embed-fields-list class="space-y-2"></div>
-            <button type="button" class="add-btn" data-add-embed-field>Add Field</button>`,
-        },
-    {
-        key: 'reactions', label: 'Reaction Roles', render: () => `
-            <span class="field-label">Reaction Roles</span>
-            <div data-reactions-list class="space-y-2"></div>
-            <button type="button" class="add-btn" data-add-reaction>Add Reaction</button>`,
-    }
-];
 function blankEmbed(): APIEmbed { return { title: '', description: '', author: { name: '' } }; }
 
 // --- Components V2 Builder ---------------------------------------------------
 
-// Each entry describes one node kind: its Discord type id, what it's allowed to
-// contain (drives which "+ Add" buttons show up inside it), and its own editable
-// fields. This is the "typing" the tree editor is built around — adding a new
-// component kind later means adding one entry here plus its render/serialize
-// handling below, not touching the tree-walking logic itself.
-const V2_NODE_KINDS: Record<V2Kind, V2NodeDef> = {
-    button: {
-        label: 'Button', type: ComponentType.Button, canContain: [], fields: [
-            { key: 'label', label: 'Label', input: 'text' }, { key: 'url', label: 'Link URL', input: 'text' },
-            { key: 'emoji_name', label: 'Emoji', input: 'text' }, { key: 'emoji_id', label: 'Custom Emoji ID', input: 'text' },
-        ]
-    },
-    container: { label: 'Container', type: ComponentType.Container, canContain: ['file', 'mediaGallery', 'section', 'separator', 'textDisplay'], maxChildren: 10, fields: [{ key: 'accent_color', label: 'Accent Color (hex)', input: 'text' }, { key: 'spoiler', label: 'Spoiler', input: 'checkbox' }] },
-    section: { label: 'Section', type: ComponentType.Section, canContain: ['textDisplay'], maxChildren: 3, fields: [], hasAccessory: true },
-    textDisplay: { label: 'Text', type: ComponentType.TextDisplay, canContain: [], fields: [{ key: 'content', label: 'Content (markdown)', input: 'textarea' }] },
-    thumbnail: { label: 'Thumbnail', type: ComponentType.Thumbnail, canContain: [], fields: [{ key: 'media_url', label: 'Thumbnail URL', input: 'text' }, { key: 'description', label: 'Alt text', input: 'text' }, { key: 'spoiler', label: 'Spoiler', input: 'checkbox' }] },
-    mediaGallery: { label: 'Media Gallery', type: ComponentType.MediaGallery, canContain: [], fields: [], list: 'media' },
-    file: { label: 'File', type: ComponentType.File, canContain: [], fields: [] },
-    separator: { label: 'Separator', type: ComponentType.Separator, canContain: [], fields: [{ key: 'divider', label: 'Show divider line', input: 'checkbox' }, { key: 'spacing', label: 'Spacing', input: 'select', options: [{ value: '1', label: 'Small' }, { value: '2', label: 'Large' }] }] },
-};
-const V2_ROOT_KINDS: V2Kind[] = ['container', 'file', 'mediaGallery', 'section', 'separator', 'textDisplay'];
-const V2_COMPONENT_PROPERTIES = new Set(['type', 'id', 'components', 'accessory', 'items', 'options', 'emoji', 'media', 'file', 'name', 'size', 'accent_color', 'spacing', 'style', 'label', 'custom_id', 'url', 'sku_id', 'disabled', 'placeholder', 'min_values', 'max_values', 'channel_types', 'default_values', 'description', 'spoiler', 'divider', 'content']);
+function getV2ComponentType(kind: V2Kind): V2ApiComponent['type'] {
+    switch (kind) {
+        case 'container': return ComponentType.Container;
+        case 'section': return ComponentType.Section;
+        case 'textDisplay': return ComponentType.TextDisplay;
+        case 'thumbnail': return ComponentType.Thumbnail;
+        case 'mediaGallery': return ComponentType.MediaGallery;
+        case 'file': return ComponentType.File;
+        case 'separator': return ComponentType.Separator;
+    }
+}
+function getV2KindForComponentType(type: number): V2Kind | null {
+    switch (type) {
+        case ComponentType.Container: return 'container';
+        case ComponentType.Section: return 'section';
+        case ComponentType.TextDisplay: return 'textDisplay';
+        case ComponentType.Thumbnail: return 'thumbnail';
+        case ComponentType.MediaGallery: return 'mediaGallery';
+        case ComponentType.File: return 'file';
+        case ComponentType.Separator: return 'separator';
+        default: return null;
+    }
+}
+function getV2ComponentTemplate(kind: V2Kind): HTMLElement {
+    const definitions = document.getElementById('v2ComponentDefinitions');
+    const template = definitions instanceof HTMLTemplateElement
+        ? Array.from(definitions.content.querySelectorAll<HTMLElement>('[data-v2-kind]')).find(node => node.dataset.v2Kind === kind)
+        : null;
+    if (!template) throw new Error(`Missing Components V2 template for "${kind}".`);
+    return template;
+}
+function isV2Kind(value: string): value is V2Kind {
+    const definitions = document.getElementById('v2ComponentDefinitions');
+    return definitions instanceof HTMLTemplateElement
+        && Array.from(definitions.content.querySelectorAll<HTMLElement>('[data-v2-kind]')).some(node => node.dataset.v2Kind === value);
+}
+function getV2ComponentDef(kind: V2Kind): V2ComponentDef {
+    const template = getV2ComponentTemplate(kind);
+    const canContain = Array.from(template.querySelectorAll<HTMLElement>('[data-v2-child-kind]'))
+        .map(child => child.dataset.v2ChildKind)
+        .filter((child): child is V2Kind => !!child && isV2Kind(child));
+    const accessoryKinds = Array.from(template.querySelectorAll<HTMLElement>('[data-v2-accessory-kind]'))
+        .map(accessory => accessory.dataset.v2AccessoryKind)
+        .filter((accessory): accessory is V2Kind => !!accessory && isV2Kind(accessory));
+    const maxChildren = Number(template.dataset.v2MaxChildren);
+    return {
+        label: template.dataset.v2Label || kind,
+        type: getV2ComponentType(kind),
+        canContain,
+        ...(maxChildren > 0 ? { maxChildren } : {}),
+        ...(template.dataset.v2List === 'media' ? { list: 'media' as const } : {}),
+        ...(accessoryKinds.length ? { hasAccessory: true, accessoryKinds } : {}),
+    };
+}
+function getV2RootKinds(): V2Kind[] {
+    const rootOptions = document.getElementById('v2RootKindOptions');
+    if (!(rootOptions instanceof HTMLTemplateElement)) throw new Error('Missing Components V2 root options.');
+    return Array.from(rootOptions.content.querySelectorAll<HTMLElement>('[data-v2-root-kind]'))
+        .map(option => option.dataset.v2RootKind)
+        .filter((kind): kind is V2Kind => !!kind && isV2Kind(kind));
+}
 
 function hexColorToInt(hex: string) {
     const n = parseInt(String(hex || '').trim().replace(/^#/, ''), 16);
@@ -306,86 +301,151 @@ function hexColorToInt(hex: string) {
 function intColorToHex(n?: number | null) {
     return typeof n === 'number' ? '#' + n.toString(16).padStart(6, '0') : '';
 }
-function createV2Node(kind: V2Kind): V2Node {
-    const fields: Record<string, string | boolean> = {};
-    if (kind === 'separator') Object.assign(fields, { divider: true, spacing: '1' });
-    if (kind === 'container' || kind === 'thumbnail' || kind === 'file') fields.spoiler = false;
-    return { id: crypto.randomUUID(), kind, fields, children: [], accessory: null, items: [], extra: {} };
+function hasUnsupportedV2Components(value: unknown): boolean {
+    if (Array.isArray(value)) return value.some(hasUnsupportedV2Components);
+    if (!value || typeof value !== 'object') return false;
+    const component = value as Record<string, unknown>;
+    if (typeof component.type === 'number' && !getV2KindForComponentType(component.type)) return true;
+    return hasUnsupportedV2Components(component.components) || hasUnsupportedV2Components(component.accessory);
 }
-function v2NodeToApi(node: V2Node): V2ApiComponent {
-    const def = V2_NODE_KINDS[node.kind];
-    const api: V2ApiComponent = { ...node.extra, type: def.type };
-    if (node.apiId !== undefined) api.id = node.apiId;
-    if (node.kind === 'file' && node.fields.file_url) api.file = { url: String(node.fields.file_url).trim() };
-    if (node.kind === 'button') api.style = 5;
-    for (const fieldDef of def.fields) {
-        const value = node.fields[fieldDef.key];
-        if (fieldDef.input === 'checkbox') { api[fieldDef.key] = !!value; continue; }
-        if (value === undefined || value === '') continue;
-        if (fieldDef.key === 'accent_color') { const color = hexColorToInt(String(value)); if (color !== undefined) api.accent_color = color; }
-        else if (fieldDef.key === 'media_url') api.media = { url: String(value).trim() };
-        else if (fieldDef.key === 'file_url') api.file = { url: String(value).trim() };
-        else if (fieldDef.key === 'spacing') api.spacing = Number(value);
-        else api[fieldDef.key] = value;
-    }
-    if (node.kind === 'button' && (node.fields.emoji_name || node.fields.emoji_id)) api.emoji = { name: node.fields.emoji_name || undefined, id: node.fields.emoji_id || undefined };
-    if (def.list === 'media') api.items = node.items.map(item => ({ media: { url: item.url.trim() }, ...(item.description ? { description: item.description } : {}), ...(item.spoiler ? { spoiler: true } : {}) }));
-    if (def.canContain.length) {
-        api.components = node.children.map(v2NodeToApi);
-    }
-    if (def.hasAccessory && node.accessory) api.accessory = v2NodeToApi(node.accessory);
-    return api;
+function emptyV2Thumbnail(): APIThumbnailComponent {
+    return { type: ComponentType.Thumbnail, media: { url: '' } };
 }
-function v2ApiToNode(api: V2ApiComponent): V2Node | null {
-    const kind = (Object.keys(V2_NODE_KINDS) as V2Kind[]).find(k => V2_NODE_KINDS[k].type === api.type);
-    if (!kind) return null; // Unsupported or removed component types are not reconstructed.
-    const def = V2_NODE_KINDS[kind];
-    const node = createV2Node(kind);
-    node.apiId = api.id;
-    node.extra = Object.fromEntries(Object.entries(api).filter(([key]) => !V2_COMPONENT_PROPERTIES.has(key)));
-    if (kind === 'file') node.fields.file_url = String(api.file?.url || '');
-    for (const fieldDef of def.fields) {
-        if (fieldDef.key === 'accent_color') node.fields.accent_color = intColorToHex(api.accent_color);
-        else if (fieldDef.key === 'media_url') node.fields.media_url = String(api.media?.url || '');
-        else if (fieldDef.key === 'file_url') node.fields.file_url = String(api.file?.url || '');
-        else if (fieldDef.key === 'emoji_name') node.fields.emoji_name = String((api.emoji as any)?.name || '');
-        else if (fieldDef.key === 'emoji_id') node.fields.emoji_id = String((api.emoji as any)?.id || '');
-        else if (fieldDef.input === 'checkbox') node.fields[fieldDef.key] = api[fieldDef.key] === undefined ? fieldDef.key === 'divider' : !!api[fieldDef.key];
-        else if (api[fieldDef.key] !== undefined) node.fields[fieldDef.key] = String(api[fieldDef.key]);
+function createV2ApiComponent(kind: V2Kind): V2ApiComponent {
+    switch (kind) {
+        case 'container':
+            return { type: ComponentType.Container, spoiler: false, components: [] };
+        case 'section':
+            return { type: ComponentType.Section, components: [], accessory: emptyV2Thumbnail() };
+        case 'textDisplay':
+            return { type: ComponentType.TextDisplay, content: '' };
+        case 'thumbnail':
+            return { type: ComponentType.Thumbnail, media: { url: '' }, spoiler: false };
+        case 'mediaGallery':
+            return { type: ComponentType.MediaGallery, items: [] };
+        case 'file':
+            return { type: ComponentType.File, file: { url: '' }, spoiler: false };
+        case 'separator':
+            return { type: ComponentType.Separator, divider: true, spacing: 1 };
     }
-    if (def.list === 'media') node.items = (api.items || []).map(item => ({ url: String(item.media?.url || ''), description: String(item.description || ''), spoiler: !!item.spoiler }));
-    if (def.canContain.length && Array.isArray(api.components)) {
-        node.children = api.components.map(v2ApiToNode).filter((n): n is V2Node => n !== null);
+}
+function asV2ContainerChild(component: V2ApiComponent): V2ContainerChild {
+    switch (component.type) {
+        case ComponentType.File:
+        case ComponentType.MediaGallery:
+        case ComponentType.Section:
+        case ComponentType.Separator:
+        case ComponentType.TextDisplay:
+            return component;
+        default:
+            throw new Error('This component cannot be placed inside a container.');
     }
-    if (def.hasAccessory && api.accessory) node.accessory = v2ApiToNode(api.accessory);
-    return node;
+}
+function isV2ContainerChild(component: V2ApiComponent | null): component is V2ContainerChild {
+    return component !== null && [
+        ComponentType.File,
+        ComponentType.MediaGallery,
+        ComponentType.Section,
+        ComponentType.Separator,
+        ComponentType.TextDisplay,
+    ].includes(component.type);
+}
+function isV2TextDisplayComponent(component: V2ApiComponent | null): component is APITextDisplayComponent {
+    return component?.type === ComponentType.TextDisplay;
+}
+function sanitizeV2Component(component: V2ApiComponent): V2ApiComponent | null {
+    if (!getV2KindForComponentType(component.type)) return null;
+    if (component.type === ComponentType.Container) {
+        component.components = component.components
+            .map(sanitizeV2Component)
+            .filter(isV2ContainerChild);
+    } else if (component.type === ComponentType.Section) {
+        component.components = component.components
+            .map(sanitizeV2Component)
+            .filter(isV2TextDisplayComponent);
+        const accessory = sanitizeV2Component(component.accessory);
+        component.accessory = accessory?.type === ComponentType.Thumbnail ? accessory : emptyV2Thumbnail();
+    }
+    return component;
+}
+function sanitizeV2Components(components: V2ApiComponent[]): V2ApiComponent[] {
+    return components
+        .map(sanitizeV2Component)
+        .filter((component): component is V2ApiComponent => component !== null);
+}
+function getV2ComponentFieldValue(component: V2ApiComponent, key: string): string | boolean {
+    switch (component.type) {
+        case ComponentType.Container:
+            if (key === 'accent_color') return intColorToHex(component.accent_color);
+            if (key === 'spoiler') return !!component.spoiler;
+            break;
+        case ComponentType.TextDisplay:
+            if (key === 'content') return component.content;
+            break;
+        case ComponentType.Thumbnail:
+            if (key === 'media.url') return component.media.url;
+            if (key === 'description') return component.description || '';
+            if (key === 'spoiler') return !!component.spoiler;
+            break;
+        case ComponentType.File:
+            if (key === 'file.url') return component.file.url;
+            if (key === 'spoiler') return !!component.spoiler;
+            break;
+        case ComponentType.Separator:
+            if (key === 'divider') return component.divider ?? true;
+            if (key === 'spacing') return String(component.spacing ?? 1);
+            break;
+    }
+    throw new Error(`Unsupported Components V2 field "${key}" for component type "${component.type}".`);
+}
+function setV2ComponentField(component: V2ApiComponent, key: string, value: string | boolean) {
+    switch (component.type) {
+        case ComponentType.Container:
+            if (key === 'accent_color' && typeof value === 'string') {
+                const color = hexColorToInt(value);
+                if (color === undefined) delete component.accent_color;
+                else component.accent_color = color;
+                return;
+            }
+            if (key === 'spoiler') { component.spoiler = !!value; return; }
+            break;
+        case ComponentType.TextDisplay:
+            if (key === 'content') { component.content = String(value); return; }
+            break;
+        case ComponentType.Thumbnail:
+            if (key === 'media.url') { component.media.url = String(value).trim(); return; }
+            if (key === 'description') {
+                if (value) component.description = String(value);
+                else delete component.description;
+                return;
+            }
+            if (key === 'spoiler') { component.spoiler = !!value; return; }
+            break;
+        case ComponentType.File:
+            if (key === 'file.url') { component.file.url = String(value).trim(); return; }
+            if (key === 'spoiler') { component.spoiler = !!value; return; }
+            break;
+        case ComponentType.Separator:
+            if (key === 'divider') { component.divider = !!value; return; }
+            if (key === 'spacing') { component.spacing = Number(value) === 2 ? 2 : 1; return; }
+            break;
+    }
+    throw new Error(`Unsupported Components V2 field "${key}" for component type "${component.type}".`);
 }
 function validateV2Components(components: V2ApiComponent[]) {
     if (!components.length) return 'Add at least one component.';
     let componentCount = 0;
-    const validateButton = (button: V2ApiComponent) => {
-        const style = Number(button.style);
-        if (style !== 5) return 'Only link buttons are supported here.';
-        if (!button.url) return 'Link buttons need a URL.';
-        if (!button.label?.trim() && !button.emoji) return 'Buttons need a label or emoji.';
-        if ((button.label?.length || 0) > 80) return 'Button labels are limited to 80 characters.';
-        return null;
-    };
     const inspect = (component: V2ApiComponent, parentType: number | null): string | null => {
         componentCount++;
         if (componentCount > 40) return 'Components V2 messages allow at most 40 components.';
 
         const allowedTypes: number[] = parentType === null
-            ? V2_ROOT_KINDS.map(rootKind => V2_NODE_KINDS[rootKind].type)
+            ? getV2RootKinds().map(rootKind => getV2ComponentDef(rootKind).type)
             : parentType === ComponentType.Container
-                ? V2_NODE_KINDS.container.canContain.map(childKind => V2_NODE_KINDS[childKind].type)
-                : parentType === ComponentType.Section ? [ComponentType.TextDisplay] : [];
+                ? getV2ComponentDef('container').canContain.map(childKind => getV2ComponentDef(childKind).type)
+                : parentType === ComponentType.Section ? getV2ComponentDef('section').canContain.map(childKind => getV2ComponentDef(childKind).type) : [];
         if (!allowedTypes.includes(component.type)) return 'A component is in a position Discord does not allow.';
 
-        if (component.type === ComponentType.Button) {
-            const error = validateButton(component);
-            if (error) return error;
-        }
         if (component.type === ComponentType.TextDisplay) {
             const content = String(component.content || '');
             if (!content.trim()) return 'Text components need non-empty content.';
@@ -396,12 +456,7 @@ function validateV2Components(components: V2ApiComponent[]) {
             }
             const accessory = component.accessory;
             if (accessory?.type === ComponentType.Thumbnail && !accessory.media?.url) return 'Section thumbnail accessories need an image URL.';
-            if (![ComponentType.Thumbnail, ComponentType.Button].includes(accessory?.type as any)) return 'Sections need a thumbnail or button accessory.';
-            if (accessory?.type === ComponentType.Button) {
-                const error = validateButton(accessory);
-                if (error) return error;
-                componentCount++;
-            }
+            if (!accessory || accessory.type !== ComponentType.Thumbnail) return 'Sections need a thumbnail accessory.';
             for (const child of component.components) {
                 const error = inspect(child, ComponentType.Section);
                 if (error) return error;
@@ -464,7 +519,7 @@ function syncActiveEmbedFromForm(formContainer: HTMLFormElement) {
 
     const title = get('title')?.value.trim();
     const description = get('description')?.value.trim();
-    const authorName = get('authorName')?.value.trim();
+    const authorName = get('author.name')?.value.trim();
     if (title) embed.title = title;
     if (description) embed.description = description;
     if (authorName) embed.author = { name: authorName };
@@ -475,21 +530,22 @@ function syncActiveEmbedFromForm(formContainer: HTMLFormElement) {
     const url = get('url')?.value.trim();
     if (url) embed.url = url;
 
-    const image = get('image')?.value.trim();
+    const image = get('image.url')?.value.trim();
     if (image) embed.image = { url: image };
 
-    const thumbnail = get('thumbnail')?.value.trim();
+    const thumbnail = get('thumbnail.url')?.value.trim();
     if (thumbnail) embed.thumbnail = { url: thumbnail };
 
-    const footerText = get('footerText')?.value.trim();
-    const footerIcon = get('footerIcon')?.value.trim();
+    const footerText = get('footer.text')?.value.trim();
+    const footerIcon = get('footer.icon_url')?.value.trim();
     if (footerText || footerIcon) embed.footer = { text: footerText || '', icon_url: footerIcon || undefined };
 
     const timestampChecked = get('timestamp')?.checked;
     if (timestampChecked) embed.timestamp = new Date().toISOString();
 
     const fieldsList = formContainer.querySelector('[data-embed-fields-list]');
-    if (fieldsList) {
+    const fieldsGroup = formContainer.querySelector<HTMLElement>('[data-optional-field="fields"]');
+    if (fieldsList && fieldsGroup && !fieldsGroup.classList.contains('hidden')) {
         const fields = [...fieldsList.querySelectorAll<HTMLElement>('.row')]
             .map(row => ({
                 name: row.querySelector<HTMLInputElement>('[data-field-name]')!.value.trim(),
@@ -501,15 +557,16 @@ function syncActiveEmbedFromForm(formContainer: HTMLFormElement) {
     }
 
     const reactionsList = formContainer.querySelector('[data-reactions-list]');
+    const reactionsGroup = formContainer.querySelector<HTMLElement>('[data-optional-field="reactions"]');
     let reactionsPatch: { reactions?: ReactionRole[]; } = {};
-    if (reactionsList) {
+    if (reactionsList && reactionsGroup) {
         const reactions = [...reactionsList.querySelectorAll<HTMLElement>('.row')]
             .map(row => ({
                 emoji: row.querySelector<HTMLInputElement>('[data-reaction-emoji]')!.value.trim(),
                 roleId: row.querySelector<HTMLSelectElement>('[data-reaction-role]')!.value,
             }))
             .filter(r => r.emoji && r.roleId);
-        reactionsPatch = { reactions };
+        reactionsPatch = { reactions: reactionsGroup.classList.contains('hidden') ? [] : reactions };
     }
 
     const channelid = formContainer.querySelector<HTMLSelectElement>('[data-embed-field="channelid"]')?.value.trim() || '';
@@ -517,110 +574,102 @@ function syncActiveEmbedFromForm(formContainer: HTMLFormElement) {
     messageConfigsDraft[activeEmbedKey] = { ...existing, channelid, embeds: [embed], ...reactionsPatch, format: 'v1' };
 }
 function rerender(formContainer: HTMLElement) {
-    formContainer.querySelector('#v2TreeRoot')!.innerHTML = '';
-    const tree = (messageConfigsDraft[activeEmbedKey]!.components || []).map(v2ApiToNode).filter((n): n is V2Node => n !== null);
-    const commit = (nextTree: V2Node[]) => {
-        messageConfigsDraft[activeEmbedKey] = { ...messageConfigsDraft[activeEmbedKey], components: nextTree.map(v2NodeToApi), format: 'v2' };
+    const root = formContainer.querySelector<HTMLElement>('#v2TreeRoot')!;
+    root.replaceChildren();
+    const tree = messageConfigsDraft[activeEmbedKey]!.components || [];
+    const commit = (nextTree: V2ApiComponent[]) => {
+        messageConfigsDraft[activeEmbedKey] = { ...messageConfigsDraft[activeEmbedKey], components: nextTree, format: 'v2' };
     };
-    tree.forEach((node, index) => formContainer.querySelector('#v2TreeRoot')!.appendChild(renderNode(node, tree, index, tree, commit, formContainer)));
+    tree.forEach((node, index) => root.appendChild(renderNode(node, () => tree.splice(index, 1), tree, commit, formContainer)));
     const rootButtons = formContainer.querySelector('#v2RootAddButtons')!;
-    rootButtons.innerHTML = '';
-    V2_ROOT_KINDS.forEach(kind => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'add-btn';
-        button.textContent = `+ ${V2_NODE_KINDS[kind].label}`;
-        button.addEventListener('click', () => { tree.push(createV2Node(kind)); commit(tree); rerender(formContainer); });
-        rootButtons.appendChild(button);
+    const rootOptions = document.getElementById('v2RootKindOptions');
+    if (!(rootOptions instanceof HTMLTemplateElement)) throw new Error('Missing Components V2 root options.');
+    rootButtons.replaceChildren(rootOptions.content.cloneNode(true));
+    rootButtons.querySelectorAll<HTMLButtonElement>('[data-v2-root-kind]').forEach(button => {
+        const kind = button.dataset.v2RootKind;
+        if (!kind || !isV2Kind(kind)) return;
+        button.addEventListener('click', () => { tree.push(createV2ApiComponent(kind)); commit(tree); rerender(formContainer); });
     });
 }
-function renderNode(node: V2Node, parentArray: V2Node[], index: number, rootTree: V2Node[], commit: (tree: V2Node[]) => void, formContainer: HTMLElement): HTMLElement {
-    const def = V2_NODE_KINDS[node.kind];
+function renderNode(
+    node: V2ApiComponent,
+    removeNode: () => void,
+    rootTree: V2ApiComponent[],
+    commit: (tree: V2ApiComponent[]) => void,
+    formContainer: HTMLElement,
+): HTMLElement {
+    const kind = getV2KindForComponentType(node.type);
+    if (!kind) throw new Error(`Unsupported Components V2 component type "${node.type}".`);
+    const def = getV2ComponentDef(kind);
+    const template = getV2ComponentTemplate(kind);
     const wrap = document.createElement('div');
     wrap.className = 'border border-gray-600 rounded-lg p-3 space-y-2 bg-gray-800';
     const header = document.createElement('div');
     header.className = 'flex items-center justify-between';
-    header.innerHTML = `<span class="font-semibold text-blue-300">${def.label}</span>`;
+    const label = document.createElement('span');
+    label.className = 'font-semibold text-blue-300';
+    label.textContent = def.label;
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
     removeBtn.className = 'remove-btn';
     removeBtn.textContent = '×';
-    removeBtn.addEventListener('click', () => { parentArray.splice(index, 1); commit(rootTree); rerender(formContainer); });
-    header.appendChild(removeBtn);
+    removeBtn.addEventListener('click', () => { removeNode(); commit(rootTree); rerender(formContainer); });
+    header.append(label, removeBtn);
     wrap.appendChild(header);
 
-    const renderFields = (targetNode: V2Node, target: HTMLElement) => V2_NODE_KINDS[targetNode.kind].fields.forEach(fieldDef => {
-        const fieldWrap = document.createElement('div');
-        fieldWrap.className = 'flex flex-col';
-        const updateField = (value: string | boolean) => { targetNode.fields[fieldDef.key] = value; commit(rootTree); };
-        if (fieldDef.input === 'checkbox') {
-            const label = document.createElement('label');
-            label.className = 'flex items-center gap-2 text-gray-300';
-            const checkbox = document.createElement('input');
-            checkbox.type = 'checkbox';
-            checkbox.checked = !!targetNode.fields[fieldDef.key];
-            checkbox.addEventListener('change', () => updateField(checkbox.checked));
-            label.append(checkbox, document.createTextNode(fieldDef.label));
-            fieldWrap.appendChild(label);
-        } else {
-            const label = document.createElement('span');
-            label.className = 'field-label';
-            label.textContent = fieldDef.label;
-            fieldWrap.appendChild(label);
-            const control = fieldDef.input === 'textarea' ? document.createElement('textarea') : document.createElement(fieldDef.input === 'select' ? 'select' : 'input');
-            control.className = 'field';
-            if (control instanceof HTMLInputElement) {
-                control.type = fieldDef.input === 'number' ? 'number' : 'text';
-                control.placeholder = fieldDef.placeholder || '';
+    const renderFields = (targetNode: V2ApiComponent, target: HTMLElement) => {
+        const targetKind = getV2KindForComponentType(targetNode.type);
+        if (!targetKind) throw new Error(`Unsupported Components V2 component type "${targetNode.type}".`);
+        const fieldsTemplate = getV2ComponentTemplate(targetKind).querySelector('[data-v2-component-fields]');
+        if (!fieldsTemplate) return;
+        fieldsTemplate.querySelectorAll<HTMLElement>('[data-v2-field]').forEach(fieldTemplate => {
+            const key = fieldTemplate.dataset.v2Field;
+            const fieldWrap = fieldTemplate.cloneNode(true) as HTMLElement;
+            const control = fieldWrap.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('[data-v2-control]');
+            if (!key || !control) throw new Error(`Invalid Components V2 field markup for "${targetKind}".`);
+            const updateField = (value: string | boolean) => { setV2ComponentField(targetNode, key, value); commit(rootTree); };
+            const value = getV2ComponentFieldValue(targetNode, key);
+            if (control instanceof HTMLInputElement && control.type === 'checkbox') {
+                control.checked = value === true;
+                control.addEventListener('change', () => updateField(control.checked));
+            } else {
+                control.value = String(value);
+                control.addEventListener(control instanceof HTMLSelectElement ? 'change' : 'input', () => updateField(control.value));
             }
-            if (control instanceof HTMLSelectElement) {
-                (fieldDef.options || []).forEach(option => {
-                    const optionEl = document.createElement('option');
-                    optionEl.value = option.value;
-                    optionEl.textContent = option.label;
-                    control.appendChild(optionEl);
-                });
-            }
-            control.value = String(targetNode.fields[fieldDef.key] ?? '');
-            control.addEventListener(fieldDef.input === 'select' ? 'change' : 'input', () => updateField(control.value));
-            fieldWrap.appendChild(control);
-            if (fieldDef.key === 'media_url') {
-                const imageInput = document.createElement('input');
-                imageInput.type = 'file';
-                imageInput.accept = 'image/*';
-                imageInput.className = 'field';
-                imageInput.addEventListener('change', () => {
-                    const selected = imageInput.files?.[0];
+            const uploadInput = fieldWrap.querySelector<HTMLInputElement>('[data-v2-upload]');
+            if (uploadInput) {
+                uploadInput.addEventListener('change', () => {
+                    const selected = uploadInput.files?.[0];
                     if (!selected) return;
                     const upload = queueImageUpload(selected);
                     if (!upload) return;
-                    updateField(`attachment://${upload.name}`);
-                    control.value = `attachment://${upload.name}`;
+                    const url = `attachment://${upload.name}`;
+                    updateField(url);
+                    control.value = url;
                 });
-                fieldWrap.appendChild(imageInput);
             }
-        }
-        target.appendChild(fieldWrap);
-    });
+            target.appendChild(fieldWrap);
+        });
+    };
     renderFields(node, wrap);
 
-    if (node.kind === 'file') {
+    if (node.type === ComponentType.File) {
         const uploadWrap = document.createElement('div');
         uploadWrap.className = 'flex flex-col gap-1';
         const label = document.createElement('span');
         label.className = 'field-label';
-        label.textContent = 'Upload file';
+        label.textContent = template.dataset.v2FileUploadLabel || 'Upload file';
         const fileInput = document.createElement('input');
         fileInput.type = 'file';
         fileInput.className = 'field';
         const selectedName = document.createElement('span');
         selectedName.className = 'text-sm text-gray-400';
-        selectedName.textContent = String(node.fields.file_url || '').replace(/^attachment:\/\//, '');
+        selectedName.textContent = node.file.url.replace(/^attachment:\/\//, '');
         fileInput.addEventListener('change', () => {
             const file = fileInput.files?.[0];
             if (!file) return;
             const upload = queueEmbedUpload(file);
-            node.fields.file_url = `attachment://${upload.name}`;
+            node.file.url = `attachment://${upload.name}`;
             selectedName.textContent = upload.name;
             commit(rootTree);
         });
@@ -631,99 +680,109 @@ function renderNode(node: V2Node, parentArray: V2Node[], index: number, rootTree
     if (def.list === 'media') {
         const listWrap = document.createElement('div');
         listWrap.className = 'space-y-1';
+        const mediaItemTemplate = template.querySelector<HTMLTemplateElement>('template[data-v2-media-item]');
+        if (!mediaItemTemplate) throw new Error('Missing media gallery item template.');
+        if (node.type !== ComponentType.MediaGallery) throw new Error('Media list metadata requires a media gallery.');
         node.items.forEach((entry, entryIndex) => {
-            const row = document.createElement('div');
-            row.className = 'row gap-2';
-            ['url', 'description'].forEach(key => {
-                const input = document.createElement('input');
-                input.type = 'text';
-                input.className = 'field';
-                input.placeholder = key === 'url' ? 'https://...' : key;
-                input.value = String((entry as any)[key] || '');
-                input.addEventListener('input', () => { (entry as any)[key] = input.value; commit(rootTree); });
-                row.appendChild(input);
-                if (key === 'url') {
-                    const imageInput = document.createElement('input');
-                    imageInput.type = 'file';
-                    imageInput.accept = 'image/*';
-                    imageInput.className = 'field';
-                    imageInput.addEventListener('change', () => {
-                        const selected = imageInput.files?.[0];
-                        if (!selected) return;
-                        const upload = queueImageUpload(selected);
-                        if (!upload) return;
-                        entry.url = `attachment://${upload.name}`;
-                        input.value = entry.url;
-                        commit(rootTree);
-                    });
-                    row.appendChild(imageInput);
-                }
+            const row = mediaItemTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
+            const mediaUrl = row.querySelector<HTMLInputElement>('[data-v2-media-field="media.url"]')!;
+            const description = row.querySelector<HTMLInputElement>('[data-v2-media-field="description"]')!;
+            const spoiler = row.querySelector<HTMLInputElement>('[data-v2-media-field="spoiler"]')!;
+            const imageUpload = row.querySelector<HTMLInputElement>('[data-v2-media-upload]')!;
+            mediaUrl.value = entry.media.url;
+            description.value = entry.description || '';
+            spoiler.checked = !!entry.spoiler;
+            mediaUrl.addEventListener('input', () => { entry.media.url = mediaUrl.value.trim(); commit(rootTree); });
+            description.addEventListener('input', () => {
+                if (description.value) entry.description = description.value;
+                else delete entry.description;
+                commit(rootTree);
             });
-            const spoilerLabel = document.createElement('label');
-            spoilerLabel.className = 'flex items-center gap-1 text-gray-300';
-            const spoiler = document.createElement('input');
-            spoiler.type = 'checkbox';
-            spoiler.checked = entry.spoiler;
-            spoiler.addEventListener('change', () => { entry.spoiler = spoiler.checked; commit(rootTree); });
-            spoilerLabel.append(spoiler, document.createTextNode('Spoiler'));
-            row.appendChild(spoilerLabel);
-            const remove = document.createElement('button');
-            remove.type = 'button';
-            remove.className = 'remove-btn self-start';
-            remove.textContent = '×';
+            spoiler.addEventListener('change', () => {
+                if (spoiler.checked) entry.spoiler = true;
+                else delete entry.spoiler;
+                commit(rootTree);
+            });
+            imageUpload.addEventListener('change', () => {
+                const selected = imageUpload.files?.[0];
+                if (!selected) return;
+                const upload = queueImageUpload(selected);
+                if (!upload) return;
+                entry.media.url = `attachment://${upload.name}`;
+                mediaUrl.value = entry.media.url;
+                commit(rootTree);
+            });
+            const remove = row.querySelector<HTMLButtonElement>('[data-v2-remove-media]')!;
             remove.addEventListener('click', () => {
                 node.items.splice(entryIndex, 1);
                 commit(rootTree); rerender(formContainer);
             });
-            row.appendChild(remove);
             listWrap.appendChild(row);
         });
         wrap.appendChild(listWrap);
         const addEntry = document.createElement('button');
         addEntry.type = 'button';
         addEntry.className = 'add-btn';
-        addEntry.textContent = '+ Add Media';
+        addEntry.textContent = `+ ${template.querySelector('[data-v2-add-media]')?.textContent?.trim() || 'Add Media'}`;
         addEntry.addEventListener('click', () => {
-            node.items.push({ url: '', description: '', spoiler: false });
+            if (node.type !== ComponentType.MediaGallery) throw new Error('Media list metadata requires a media gallery.');
+            node.items.push({ media: { url: '' } });
             commit(rootTree); rerender(formContainer);
         });
         wrap.appendChild(addEntry);
     }
 
     if (def.hasAccessory) {
-        const accessoryType = document.createElement('select');
-        accessoryType.className = 'field';
-        accessoryType.innerHTML = '<option value="">-- Select accessory --</option><option value="thumbnail">Thumbnail</option><option value="button">Button</option>';
-        accessoryType.value = node.accessory?.kind || '';
+        const accessoryTemplate = template.querySelector<HTMLSelectElement>('[data-v2-accessory-kind]');
+        if (!accessoryTemplate) throw new Error('Missing section accessory options.');
+        if (node.type !== ComponentType.Section) throw new Error('Accessory metadata requires a section.');
+        const accessoryType = accessoryTemplate.cloneNode(true) as HTMLSelectElement;
+        accessoryType.value = getV2KindForComponentType(node.accessory.type) || '';
         accessoryType.addEventListener('change', () => {
-            node.accessory = accessoryType.value ? createV2Node(accessoryType.value as V2Kind) : null;
+            if (isV2Kind(accessoryType.value) && def.accessoryKinds?.includes(accessoryType.value)) {
+                const accessory = createV2ApiComponent(accessoryType.value);
+                if (accessory.type !== ComponentType.Thumbnail) throw new Error('Sections only support thumbnail accessories.');
+                node.accessory = accessory;
+            } else node.accessory = emptyV2Thumbnail();
             commit(rootTree); rerender(formContainer);
         });
         wrap.appendChild(accessoryType);
-        if (node.accessory) {
-            const accWrap = document.createElement('div');
-            accWrap.className = 'flex flex-col border-t border-gray-700 pt-2';
-            renderFields(node.accessory, accWrap);
-            wrap.appendChild(accWrap);
-        }
+        const accWrap = document.createElement('div');
+        accWrap.className = 'flex flex-col border-t border-gray-700 pt-2';
+        renderFields(node.accessory, accWrap);
+        wrap.appendChild(accWrap);
     }
 
     if (def.canContain.length) {
         const childrenWrap = document.createElement('div');
         childrenWrap.className = 'pl-4 border-l border-gray-600 space-y-2';
-        node.children.forEach((child, i) => childrenWrap.appendChild(renderNode(child, node.children, i, rootTree, commit, formContainer)));
+        if (node.type !== ComponentType.Container && node.type !== ComponentType.Section) {
+            throw new Error('Child metadata requires a container or section.');
+        }
+        const children = node.components;
+        children.forEach((child, i) => {
+            childrenWrap.appendChild(renderNode(child, () => children.splice(i, 1), rootTree, commit, formContainer));
+        });
         wrap.appendChild(childrenWrap);
 
-        const atLimit = !!def.maxChildren && node.children.length >= def.maxChildren;
+        const atLimit = !!def.maxChildren && children.length >= def.maxChildren;
         if (!atLimit) {
             const addChildButtons = document.createElement('div');
             addChildButtons.className = 'flex gap-2 flex-wrap';
-            def.canContain.forEach(k => {
+            template.querySelectorAll<HTMLElement>('[data-v2-child-kind]').forEach(childOption => {
+                const kind = childOption.dataset.v2ChildKind;
+                if (!kind || !isV2Kind(kind)) return;
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'add-btn';
-                btn.textContent = `+ ${V2_NODE_KINDS[k].label}`;
-                btn.addEventListener('click', () => { node.children.push(createV2Node(k)); commit(rootTree); rerender(formContainer); });
+                btn.textContent = `+ ${childOption.dataset.v2ChildLabel || getV2ComponentDef(kind).label}`;
+                btn.addEventListener('click', () => {
+                    const child = createV2ApiComponent(kind);
+                    if (node.type === ComponentType.Container) node.components.push(asV2ContainerChild(child));
+                    else if (node.type === ComponentType.Section && child.type === ComponentType.TextDisplay) node.components.push(child);
+                    else throw new Error('This component cannot be placed inside this parent.');
+                    commit(rootTree); rerender(formContainer);
+                });
                 addChildButtons.appendChild(btn);
             });
             wrap.appendChild(addChildButtons);
@@ -739,8 +798,12 @@ function renderEmbedForm(container: HTMLElement) {
         return;
     }
     if (messageConfigsDraft[activeEmbedKey]!.format === 'v2') {
-        // v2ApiToNode returns null for component types the builder can't edit; drop them instead of crashing the render
-        const tree = (messageConfigsDraft[activeEmbedKey]!.components || []).map(v2ApiToNode).filter((n): n is V2Node => n !== null);
+        const components = messageConfigsDraft[activeEmbedKey]!.components || [];
+        if (hasUnsupportedV2Components(components)) {
+            showMessage('This V2 message contains unsupported interactive components. They will be omitted if you save it.', 'bg-yellow-500');
+        }
+        const tree = sanitizeV2Components(components);
+        messageConfigsDraft[activeEmbedKey] = { ...messageConfigsDraft[activeEmbedKey], components: tree, format: 'v2' };
         formContainer.innerHTML = `
         <div class="flex flex-col gap-2">
             <span class="field-label text-red-400">Channel ID</span>
@@ -754,156 +817,142 @@ function renderEmbedForm(container: HTMLElement) {
             messageConfigsDraft[activeEmbedKey] = { ...messageConfigsDraft[activeEmbedKey], channelid: (e.target as HTMLSelectElement).value.trim(), format: 'v2' };
         });
         rerender(container);
-        messageConfigsDraft[activeEmbedKey] = { ...messageConfigsDraft[activeEmbedKey], components: tree.map(v2NodeToApi), format: "v2" };
-            return;
+        return;
     }
     const activeConfig = messageConfigsDraft[activeEmbedKey]!;
     messageConfigsDraft[activeEmbedKey] = { ...activeConfig, components: [] };
     const embed = messageConfigsDraft[activeEmbedKey]!.embeds?.[0] || blankEmbed();
-    const visibleOptional = new Set<OptionalEmbedKey>(
-        OPTIONAL_EMBED_FIELDS.filter(f => {
-            if (f.key === 'fields') return (embed.fields?.length || 0) > 0;
-            if (f.key === 'reactions') return (messageConfigsDraft[activeEmbedKey]!.reactions?.length || 0) > 0;
-            if (f.key === 'footer') return !!(embed.footer?.text || embed.footer?.icon_url);
-            if (f.key === 'image') return !!embed.image?.url;
-            if (f.key === 'thumbnail') return !!embed.thumbnail?.url;
-            return !!embed[f.key as keyof APIEmbed];
-        }).map(f => f.key)
-    );
-
     formContainer.innerHTML = `
                 <div class="flex flex-col">
                     <div id="optionalFieldButtons" class="flex gap-2 flex-wrap"></div>
                     <span class="field-label text-red-400">Channel</span>
                     <select class="field" data-embed-field="channelid">${buildEmbedChannelOptionsHtml(messageConfigsDraft[activeEmbedKey]!.channelid || '')}</select>
                     <span class="field-label">Title</span>
-                    <input type="text" class="field" data-embed-field="title" value="${embed.title || ''}">
+                    <input type="text" class="field" data-embed-field="title">
                     <span class="field-label">Description</span>
-                    <textarea class="field" data-embed-field="description">${embed.description || ''}</textarea>
+                    <textarea class="field" data-embed-field="description"></textarea>
                     <span class="field-label">Author Name</span>
-                    <input type="text" class="field" data-embed-field="authorName" value="${embed.author?.name || ''}">
+                    <input type="text" class="field" data-embed-field="author.name">
                     <div id="optionalFieldGroups" class="space-y-3"></div>
                 </div>
             `;
-    const drawButtons = (buttonsContainer: HTMLElement) => {
-        buttonsContainer.innerHTML = OPTIONAL_EMBED_FIELDS
-            .filter(f => !visibleOptional.has(f.key))
-            .map(f => `<button type="button" class="add-btn" data-show-optional="${f.key}">+ ${f.label}</button>`)
-            .join('');
-
-        buttonsContainer.querySelectorAll<HTMLElement>('[data-show-optional]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                visibleOptional.add(btn.dataset.showOptional as OptionalEmbedKey);
-                drawButtons(buttonsContainer);
-                drawGroups(groupsEl);
-            });
-        });
-    };
     const buttonsEl = formContainer.querySelector('#optionalFieldButtons') as HTMLElement;
     const groupsEl = formContainer.querySelector('#optionalFieldGroups') as HTMLElement;
-    const drawGroups = (groupsContainer: HTMLElement) => {
-        groupsContainer.innerHTML = '';
-        OPTIONAL_EMBED_FIELDS.filter(f => visibleOptional.has(f.key)).forEach(f => {
-            const wrap = document.createElement('div');
-            wrap.className = 'flex flex-col';
-            wrap.dataset.optionalGroup = f.key;
-            wrap.innerHTML = `${f.render(embed)}<button type="button" class="remove-btn" data-hide-optional="${f.key}">Remove</button>`;
-            groupsContainer.appendChild(wrap);
-            wrap.querySelector('[data-hide-optional]')!.addEventListener('click', () => {
-                visibleOptional.delete(f.key);
-                drawButtons(buttonsEl);
-                drawGroups(groupsEl);
-            });
-
-            if (f.key === 'fields') {
-                const list = wrap.querySelector<HTMLElement>('[data-embed-fields-list]')!;
-                (embed.fields || []).forEach(field => addEmbedFieldRow(list, field));
-                const addFieldBtn = wrap.querySelector<HTMLButtonElement>('[data-add-embed-field]')!;
-                addFieldBtn.disabled = list.children.length >= 25;
-                addFieldBtn.classList.toggle('hidden', list.children.length >= 25);
-                addFieldBtn.addEventListener('click', () => { addEmbedFieldRow(list) });
-            }
-
-            if (f.key === 'reactions') {
-                const list = wrap.querySelector<HTMLElement>('[data-reactions-list]')!;
-                (messageConfigsDraft[activeEmbedKey]!.reactions || []).forEach(r => {
-                    if (list.children.length >= 20) {
-                        showMessage('Discord messages can only track up to 20 distinct reactions.', 'bg-yellow-500');
-                        return;
-                    }
-                    const optionsHtml = currentGuildRoles!
-                        .map(role => `<option value="${role.id}" style="color:${roleColorHex(role.colors)}" ${role.id === r.roleId ? 'selected' : ''}>@${role.name}</option>`).join('');
-                    const row = document.createElement('div');
-                    row.classList.add('row', 'gap-2');
-                    row.innerHTML = `
-                             <input type="text" placeholder="Emoji" value="${r.emoji || ''}" class="field-name" data-reaction-emoji style="max-width:90px">
-                            <select class="field" data-reaction-role>
-                            <option value="">-- Select a role --</option>${optionsHtml}
-                            </select>
-                            <button type="button" class="remove-btn self-start" data-remove-reaction-row>&times;</button>`;
-                    row.querySelector('[data-remove-reaction-row]')!.addEventListener('click', () => row.remove());
-                    list.appendChild(row);
-                });
-                wrap.querySelector('[data-add-reaction]')!.addEventListener('click', () => {
-                    if (list.children.length >= 20) {
-                        showMessage('Discord messages can only track up to 20 distinct reactions.', 'bg-yellow-500');
-                        return;
-                    }
-                    const optionsHtml = currentGuildRoles!
-                        .map(role => `<option value="${role.id}" style="color:${roleColorHex(role.colors)}">@${role.name}</option>`).join('');
-                    const row = document.createElement('div');
-                    row.classList.add('row', 'gap-2');
-                    row.innerHTML = `
-                                <input type="text" placeholder="Emoji" value="" class="field-name" data-reaction-emoji style="max-width:90px">
-                                <select class="field" data-reaction-role>
-                                <option value="">-- Select a role --</option>
-                                ${optionsHtml}
-                                </select>
-                                <button type="button" class="remove-btn self-start" data-remove-reaction-row>&times;</button>`;
-                    row.querySelector('[data-remove-reaction-row]')!.addEventListener('click', () => row.remove());
-                    list.appendChild(row);
-                });
-            }
-
-            if (f.key === 'image' || f.key === 'thumbnail') {
-                const imageInput = wrap.querySelector<HTMLInputElement>(`[data-embed-image-upload="${f.key}"]`)!;
-                imageInput.addEventListener('change', () => {
-                    const selected = imageInput.files?.[0];
-                    if (!selected) return;
-                    const upload = queueImageUpload(selected);
-                    if (!upload) return;
-                    const urlInput = wrap.querySelector<HTMLInputElement>(`[data-embed-field="${f.key}"]`)!;
-                    urlInput.value = `attachment://${upload.name}`;
-                    syncActiveEmbedFromForm(formContainer);
-                });
-            }
-
-        });
+    const optionalTemplate = document.getElementById('optionalEmbedFieldGroups');
+    if (!(optionalTemplate instanceof HTMLTemplateElement)) throw new Error('Missing optional embed field templates.');
+    groupsEl.replaceChildren(optionalTemplate.content.cloneNode(true));
+    const optionalGroups = Array.from(groupsEl.querySelectorAll<HTMLElement>('[data-optional-field]'));
+    const setInputValue = (field: string, value: string) => {
+        const input = formContainer.querySelector<HTMLInputElement>(`[data-embed-field="${field}"]`);
+        if (input) input.value = value;
     };
-    drawButtons(buttonsEl);
-    drawGroups(groupsEl);
+    setInputValue('title', embed.title || '');
+    setInputValue('description', embed.description || '');
+    setInputValue('author.name', embed.author?.name || '');
+    setInputValue('color', intColorToHex(embed.color));
+    setInputValue('url', embed.url || '');
+    setInputValue('image.url', embed.image?.url || '');
+    setInputValue('thumbnail.url', embed.thumbnail?.url || '');
+    setInputValue('footer.text', embed.footer?.text || '');
+    setInputValue('footer.icon_url', embed.footer?.icon_url || '');
+    const timestamp = formContainer.querySelector<HTMLInputElement>('[data-embed-field="timestamp"]');
+    if (timestamp) timestamp.checked = !!embed.timestamp;
+
+    optionalGroups.forEach(group => {
+        const key = group.dataset.optionalField;
+        const populated = key === 'fields'
+            ? !!embed.fields?.length
+            : key === 'reactions'
+                ? !!messageConfigsDraft[activeEmbedKey]!.reactions?.length
+                : Array.from(group.querySelectorAll<HTMLInputElement>('[data-embed-field]'))
+                    .some(input => input.type === 'checkbox' ? input.checked : !!input.value.trim());
+        group.classList.toggle('hidden', !populated);
+        const removeButton = document.createElement('button');
+        removeButton.type = 'button';
+        removeButton.className = 'remove-btn';
+        removeButton.textContent = 'Remove';
+        removeButton.addEventListener('click', () => {
+            group.classList.add('hidden');
+            group.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('[data-embed-field]').forEach(control => {
+                if (control instanceof HTMLInputElement && control.type === 'checkbox') control.checked = false;
+                else control.value = '';
+            });
+            group.querySelector('[data-embed-fields-list]')?.replaceChildren();
+            group.querySelector('[data-reactions-list]')?.replaceChildren();
+            syncActiveEmbedFromForm(formContainer);
+            drawButtons();
+        });
+        group.appendChild(removeButton);
+    });
+
+    const fieldsGroup = optionalGroups.find(group => group.dataset.optionalField === 'fields');
+    if (fieldsGroup) {
+        const list = fieldsGroup.querySelector<HTMLElement>('[data-embed-fields-list]')!;
+        (embed.fields || []).forEach(field => addEmbedFieldRow(list, field));
+        const addFieldBtn = fieldsGroup.querySelector<HTMLButtonElement>('[data-add-embed-field]')!;
+        addFieldBtn.disabled = list.children.length >= 25;
+        addFieldBtn.classList.toggle('hidden', list.children.length >= 25);
+        addFieldBtn.addEventListener('click', () => { addEmbedFieldRow(list) });
+    }
+
+    const reactionsGroup = optionalGroups.find(group => group.dataset.optionalField === 'reactions');
+    if (reactionsGroup) {
+        const list = reactionsGroup.querySelector<HTMLElement>('[data-reactions-list]')!;
+        const addReactionRow = (reaction?: ReactionRole) => {
+            if (list.children.length >= 20) {
+                showMessage('Discord messages can only track up to 20 distinct reactions.', 'bg-yellow-500');
+                return;
+            }
+            const optionsHtml = currentGuildRoles!
+                .map(role => `<option value="${role.id}" style="color:${roleColorHex(role.colors)}" ${role.id === reaction?.roleId ? 'selected' : ''}>@${role.name}</option>`).join('');
+            const row = document.createElement('div');
+            row.classList.add('row', 'gap-2');
+            row.innerHTML = `
+                <input type="text" placeholder="Emoji" value="${reaction?.emoji || ''}" class="field-name" data-reaction-emoji style="max-width:90px">
+                <select class="field" data-reaction-role>
+                    <option value="">-- Select a role --</option>${optionsHtml}
+                </select>
+                <button type="button" class="remove-btn self-start" data-remove-reaction-row>&times;</button>`;
+            row.querySelector('[data-remove-reaction-row]')!.addEventListener('click', () => {
+                row.remove();
+                syncActiveEmbedFromForm(formContainer);
+            });
+            list.appendChild(row);
+        };
+        (messageConfigsDraft[activeEmbedKey]!.reactions || []).forEach(reaction => addReactionRow(reaction));
+        reactionsGroup.querySelector('[data-add-reaction]')!.addEventListener('click', () => addReactionRow());
+    }
+
+    optionalGroups.filter(group => group.dataset.optionalField === 'image' || group.dataset.optionalField === 'thumbnail').forEach(group => {
+        const imageInput = group.querySelector<HTMLInputElement>('[data-embed-image-upload]')!;
+        imageInput.addEventListener('change', () => {
+            const selected = imageInput.files?.[0];
+            if (!selected) return;
+            const upload = queueImageUpload(selected);
+            if (!upload) return;
+            const urlInput = group.querySelector<HTMLInputElement>('[data-embed-field$=".url"]')!;
+            urlInput.value = `attachment://${upload.name}`;
+            syncActiveEmbedFromForm(formContainer);
+        });
+    });
+
+    function drawButtons() {
+        buttonsEl.innerHTML = optionalGroups
+            .filter(group => group.classList.contains('hidden'))
+            .map(group => `<button type="button" class="add-btn" data-show-optional="${group.dataset.optionalField}">+ ${group.dataset.optionalLabel}</button>`)
+            .join('');
+        buttonsEl.querySelectorAll<HTMLButtonElement>('[data-show-optional]').forEach(button => {
+            button.addEventListener('click', () => {
+                const key = button.dataset.showOptional;
+                optionalGroups.find(group => group.dataset.optionalField === key)?.classList.remove('hidden');
+                drawButtons();
+            });
+        });
+    }
+    drawButtons();
     formContainer.addEventListener('input', () => syncActiveEmbedFromForm(formContainer));
     formContainer.addEventListener('change', () => syncActiveEmbedFromForm(formContainer));
 }
-const MESSAGE_REASON_CATEGORIES: {key: string, label: string}[] = [
-    { key: 'hasInvite', label: 'Discord Invite Link' },
-    { key: 'everyonePing', label: '@everyone / @here Ping' },
-    { key: 'generalspam', label: 'General Spam' },
-    { key: 'duplicateSpam', label: 'Duplicate Message Spam' },
-    { key: 'mediaViolation', label: 'Media Violation' },
-    { key: 'ForbiddenWords', label: 'Forbidden Words' },
-    { key: 'BannedWords', label: 'Banned Words' },
-    { key: 'capSpam', label: 'Excessive Caps' },
-    { key: 'maskedLinks', label: 'Masked Links' },
-];
-const TWITCH_MESSAGE_REASON_KEYS = new Set(['duplicateSpam', 'generalspam', 'capSpam']);
-const TWITCH_AUTOMOD_THRESHOLD_KEYS = new Set(['Duplicatespamthreshold', 'spamthreshold', 'capsthreshold']);
-const AUTOMOD_THRESHOLD_LABELS: Record<string, string> = {
-    Duplicatespamthreshold: 'Duplicate message threshold',
-    spamthreshold: 'Messages per 8 seconds',
-    capsthreshold: 'Uppercase ratio',
-    messagethreshold: 'Message threshold',
-};
 function getMessageReasonsWeightsValues(container: HTMLElement) {
     const result: Record<string, ReasonWeight> = {};
     container.querySelectorAll<HTMLElement>('[data-mrw-key]').forEach(row => {
@@ -915,17 +964,12 @@ function getMessageReasonsWeightsValues(container: HTMLElement) {
     return result;
 }
 function createAutomodStageInput(container: HTMLElement, stage: PunishmentStage = { label: '', minutes: 0 }) {
-    const row = document.createElement('div');
-    row.classList.add('row', 'items-center');
-    row.innerHTML = `
-        <span class="field-label" data-stage-index></span>
-        <input type="text" class="field" data-stage-label aria-label="Next punishment label" placeholder="Next punishment label">
-        <input type="number" class="field" data-stage-minutes aria-label="Mute minutes at this stage" min="0" step="1" placeholder="Mute minutes at this stage">
-        <button type="button" class="add-btn" data-stage-up title="Move stage up" aria-label="Move stage up">&#8593;</button>
-        <button type="button" class="add-btn" data-stage-down title="Move stage down" aria-label="Move stage down">&#8595;</button>
-        <button type="button" class="remove-btn" data-stage-remove title="Remove stage" aria-label="Remove stage">&times;</button>`;
-    row.querySelector<HTMLInputElement>('[data-stage-label]')!.value = stage.label;
-    row.querySelector<HTMLInputElement>('[data-stage-minutes]')!.value = String(stage.minutes);
+    const row = cloneTemplateElement('automodStageInputTemplate');
+    const labelInput = row.querySelector<HTMLInputElement>('[data-stage-label]');
+    const minutesInput = row.querySelector<HTMLInputElement>('[data-stage-minutes]');
+    if (!labelInput || !minutesInput) throw new Error('Invalid AutoMod stage input template.');
+    labelInput.value = stage.label;
+    minutesInput.value = String(stage.minutes);
     row.querySelector<HTMLButtonElement>('[data-stage-up]')!.addEventListener('click', () => {
         const previous = row.previousElementSibling;
         if (previous) container.insertBefore(row, previous);
@@ -967,30 +1011,15 @@ function hasValidAutomodStages(container: HTMLElement) {
     });
 }
 function renderXpCurveSection(container: HTMLElement, settings: Partial<XpCurveSettings>) {
-    const fields: { key: keyof XpCurveSettings; label: string; min?: string; fallback: number }[] = [
-        { key: 'baseMultiplier', label: 'Base multiplier', min: '0', fallback: 0 },
-        { key: 'exponent', label: 'Exponent', min: '0', fallback: 0 },
-        { key: 'flatOffset', label: 'Flat offset', fallback: 0 },
-        { key: 'roundToNearest', label: 'Rounding divisor', min: '0.000001', fallback: 1 },
-    ];
+    const template = document.getElementById('xpCurveFields');
+    if (!(template instanceof HTMLTemplateElement)) throw new Error('Missing XP curve field markup.');
     container.innerHTML = '';
-    fields.forEach(({ key, label, min, fallback }) => {
-        const row = document.createElement('label');
-        row.classList.add('row', 'items-center');
-        const fieldLabel = document.createElement('span');
-        fieldLabel.className = 'field-label';
-        fieldLabel.textContent = label;
-        const input = document.createElement('input');
-        input.type = 'number';
-        input.step = 'any';
-        input.className = 'field';
-        input.dataset.xpField = key;
-        input.setAttribute('aria-label', label);
-        if (min !== undefined) input.min = min;
+    container.appendChild(template.content.cloneNode(true));
+    container.querySelectorAll<HTMLInputElement>('[data-xp-field]').forEach(input => {
+        const key = input.dataset.xpField as keyof XpCurveSettings;
+        const fallback = Number(input.dataset.xpFallback);
         const value = settings[key];
         input.value = String(key === 'roundToNearest' && (!value || value <= 0) ? fallback : value ?? fallback);
-        row.append(fieldLabel, input);
-        container.appendChild(row);
     });
 }
 function getXpCurveValues(container: HTMLElement): XpCurveSettings {
@@ -1035,74 +1064,81 @@ function getSectionValues(container: HTMLElement, type: SectionType) {
     return values;
 }
 function createChannelInput(container: HTMLElement, name = '', value: string | string[] = '', type: SectionType) {
-        const div = document.createElement('div');
-        div.classList.add('row');
+    const row = cloneTemplateElement(type === 'reaction' ? 'reactionChannelInputTemplate' : type === 'public' ? 'publicChannelInputTemplate' : 'channelInputTemplate');
+    const nameInput = row.querySelector<HTMLInputElement>('[data-channel-name]');
+    const valueControl = row.querySelector<HTMLInputElement | HTMLSelectElement>('[data-channel-id]');
+    const removeButton = row.querySelector<HTMLButtonElement>('.remove-btn');
+    if (!nameInput || !valueControl || !removeButton) throw new Error(`Invalid channel input template "${type === 'reaction' ? 'reactionChannelInputTemplate' : type === 'public' ? 'publicChannelInputTemplate' : 'channelInputTemplate'}".`);
 
-        const scalarValue = Array.isArray(value) ? value.join(',') : value;
-        const isReaction = type === 'reaction';
-        const isResponse = type === 'response';
-        const namePlaceholder = isReaction ? 'Reaction' : isResponse ? 'Trigger' : 'Channel Name';
+    const scalarValue = Array.isArray(value) ? value.join(',') : value;
+    nameInput.dataset.channelName = type;
+    nameInput.placeholder = type === 'reaction' ? 'Reaction' : type === 'response' ? 'Trigger' : 'Channel Name';
+    nameInput.value = name;
+    valueControl.dataset.channelId = type;
 
-    if (isReaction) {
-        const selectedIds = Array.isArray(value) ? value : (value ? value.split(',').map(v => v.trim()) : []);
-        const optionsHtml = currentGuildRoles
-            .map(role => `<option value="${role.id}" style="color:${roleColorHex(role.colors)}" ${selectedIds.includes(role.id) ? 'selected' : ''}>@${role.name}</option>`).join('');
-
-        div.innerHTML = `
-        <input type="text" placeholder="${namePlaceholder}" value="${name}" class="channel-row" data-channel-name="${type}">
-        <select class="field" data-channel-id="${type}" multiple size="4">${optionsHtml}</select>
-        <button class="remove-btn self-start">&times;</button>`;
+    if (valueControl instanceof HTMLSelectElement) {
+        if (type === 'reaction') {
+            const selectedIds = Array.isArray(value) ? value : (value ? value.split(',').map(v => v.trim()) : []);
+            currentGuildRoles.forEach(role => {
+                const option = document.createElement('option');
+                option.value = role.id;
+                option.style.color = roleColorHex(role.colors);
+                option.selected = selectedIds.includes(role.id);
+                option.textContent = `@${role.name}`;
+                valueControl.appendChild(option);
+            });
+        } else {
+            valueControl.innerHTML = buildChannelOptionsHtml(scalarValue);
+        }
     } else {
-        const idPlaceholder = isResponse ? 'Response text' : 'Channel ID';
-        const idField = type === 'public'
-            ? `<select class="field" data-channel-id="${type}">${buildChannelOptionsHtml(scalarValue)}</select>`
-            : `<input type="text" placeholder="${idPlaceholder}" value="${scalarValue}" class="field" data-channel-id="${type}">`;
-        div.innerHTML = `
-                    <input type="text" placeholder="${namePlaceholder}" value="${name}" class="channel-row" data-channel-name="${type}">
-                    ${idField}
-                        <button class="remove-btn">&times;</button>`;
+        valueControl.placeholder = type === 'response' ? 'Response text' : 'Channel ID';
+        valueControl.value = scalarValue;
     }
 
-        div.querySelector<HTMLElement>('.remove-btn')!.onclick = () => div.remove();
-        container.appendChild(div);
+    removeButton.addEventListener('click', () => row.remove());
+    container.appendChild(row);
 }
 function createReasonWeightInput(container: HTMLElement, ruleOptions: AutomodRule[], key = '', reason = '', weight = 1) {
-        const div = document.createElement('div');
-        div.classList.add('flex', 'items-center', 'gap-2');
-        div.dataset.rwKey = key;
+    const row = cloneTemplateElement('reasonWeightInputTemplate');
+    const ruleSelect = row.querySelector<HTMLSelectElement>('[data-rw-ruleid]');
+    const reasonInput = row.querySelector<HTMLInputElement>('[data-rw-reason]');
+    const weightInput = row.querySelector<HTMLInputElement>('[data-rw-weight]');
+    const removeButton = row.querySelector<HTMLButtonElement>('.remove-btn');
+    if (!ruleSelect || !reasonInput || !weightInput || !removeButton) throw new Error('Invalid reason weight input template.');
+    row.dataset.rwKey = key;
 
-        const usedIds = new Set(
-            [...container.querySelectorAll<HTMLElement>('[data-rw-key]')].map(node => node.dataset.rwKey)
-        );
-        const optionsHtml = ruleOptions
-            .filter(r => r.id === key || !usedIds.has(r.id))
-            .map(r => `<option value="${r.id}" ${r.id === key ? 'selected' : ''}>${r.name}</option>`)
-            .join('');
-
-        div.innerHTML = `
-        <select class="field" data-rw-ruleid>
-            <option value="">-- Select Rule --</option>
-            ${optionsHtml}
-        </select>
-        <input type="text" placeholder="Reason" value="${reason}" class="field" data-rw-reason>
-        <input type="number" step="1" placeholder="Weight" value="${weight}" class="field" data-rw-weight>
-        <button class="remove-btn">&times;</button>`;
-
-        div.querySelector('select')!.addEventListener('change', (e) => { div.dataset.rwKey = (e.target as HTMLSelectElement).value; });
-        div.querySelector<HTMLElement>('.remove-btn')!.onclick = () => div.remove();
-        container.appendChild(div);
+    const usedIds = new Set(
+        [...container.querySelectorAll<HTMLElement>('[data-rw-key]')].map(node => node.dataset.rwKey)
+    );
+    ruleOptions
+        .filter(rule => rule.id === key || !usedIds.has(rule.id))
+        .forEach(rule => {
+            const option = document.createElement('option');
+            option.value = rule.id;
+            option.selected = rule.id === key;
+            option.textContent = rule.name;
+            ruleSelect.appendChild(option);
+        });
+    reasonInput.value = reason;
+    weightInput.value = String(weight);
+    ruleSelect.addEventListener('change', () => { row.dataset.rwKey = ruleSelect.value; });
+    removeButton.addEventListener('click', () => row.remove());
+    container.appendChild(row);
 }
 // General Channels is a flat array of channel IDs in Mongo (no key:value pairs).
+function createArrayChannelInput(value = '') {
+    const row = cloneTemplateElement('generalChannelInputTemplate');
+    const select = row.querySelector<HTMLSelectElement>('[data-array-value="channel"]');
+    const removeButton = row.querySelector<HTMLButtonElement>('.remove-btn');
+    if (!select || !removeButton) throw new Error('Invalid general channel input template.');
+    select.innerHTML = buildChannelOptionsHtml(value);
+    removeButton.addEventListener('click', () => row.remove());
+    return row;
+}
 function renderArraySection(container: HTMLElement, items: string[]) {
-    container.innerHTML = '';
+    container.replaceChildren();
     (items || []).forEach((value: string) => {
-        const div = document.createElement('div');
-        div.classList.add('flex', 'items-center', 'gap-2');
-        div.innerHTML = `
-    <select class="field" data-array-value="channel">${buildChannelOptionsHtml(value)}</select>
-    <button class="remove-btn">&times;</button>`;
-        div.querySelector<HTMLElement>('.remove-btn')!.onclick = () => div.remove();
-        container.appendChild(div);
+        container.appendChild(createArrayChannelInput(value));
     });
 }
 function getArraySectionValues(container: HTMLElement) {
@@ -1126,41 +1162,48 @@ function getReasonsAndWeightsValues(container: HTMLElement) {
 }
 function confirmModal(message: string) {
     return new Promise<boolean>((resolve) => {
-        const modal = document.createElement('div');
-        modal.className = 'fixed inset-0 bg-black flex items-center justify-center z-50 p-4';
-        modal.innerHTML = `
-            <div class="bg-gray-800 rounded-xl p-6 shadow-xl w-full max-w-md space-y-4 text-center">
-                <p class="text-lg text-gray-200">${message}</p>
-                <div class="flex justify-center gap-4">
-                    <button id="confirmYes" class="px-6 py-2 bg-red-500 text-white font-semibold rounded-lg hover:bg-red-600 transition-colors">Yes</button>
-                    <button id="confirmNo" class="px-6 py-2 bg-gray-500 text-white font-semibold rounded-lg hover:bg-gray-600 transition-colors">No</button>
-                </div>
-            </div>`;
+        const modal = cloneTemplateElement('confirmModalTemplate');
+        const messageElement = modal.querySelector<HTMLElement>('[data-confirm-message]');
+        const confirmButton = modal.querySelector<HTMLButtonElement>('[data-confirm-yes]');
+        const cancelButton = modal.querySelector<HTMLButtonElement>('[data-confirm-no]');
+        if (!messageElement || !confirmButton || !cancelButton) throw new Error('Invalid confirmation modal template.');
+        messageElement.textContent = message;
         document.body.appendChild(modal);
-        document.getElementById('confirmYes')!.addEventListener('click', () => { modal.remove(); resolve(true); });
-        document.getElementById('confirmNo')!.addEventListener('click', () => { modal.remove(); resolve(false); });
+        confirmButton.addEventListener('click', () => { modal.remove(); resolve(true); });
+        cancelButton.addEventListener('click', () => { modal.remove(); resolve(false); });
     });
 }
-function getFormValues() {
-    const { modChannelsSection, publicChannelsSection, GeneralChannelsSection, reactionsSection, automodSection, twitchAutomodSection, Responses, adminRoleInput, modRoleInput, jrRoleInput, verifiedRoleInput, reasonsWeightsSection, messageReasonsWeightsSection, twitchMessageReasonsWeightsSection } = elements;
-
+function getFormValues(includeTwitchSettings: boolean) {
+    const { modChannelsSection, publicChannelsSection, GeneralChannelsSection, reactionsSection, automodSection, Responses, adminRoleInput, modRoleInput, jrRoleInput, verifiedRoleInput, reasonsWeightsSection, messageReasonsWeightsSection } = elements;
     const modChannels = getSectionValues(modChannelsSection, 'mod');
     const publicChannels = getSectionValues(publicChannelsSection, 'public');
     const generalchannels = getArraySectionValues(GeneralChannelsSection);
     const reactions = getSectionValues(reactionsSection, 'reaction');
-    const automodThresholds = {
-        ...getSectionValues(automodSection, 'automod'),
-        ...getSectionValues(twitchAutomodSection, 'automod'),
-    };
-    const messagereasonsandweights = {
-        ...getMessageReasonsWeightsValues(messageReasonsWeightsSection),
-        ...getMessageReasonsWeightsValues(twitchMessageReasonsWeightsSection),
-    };
+    const automodThresholds = getSectionValues(automodSection, 'automod');
+    const messagereasonsandweights = getMessageReasonsWeightsValues(messageReasonsWeightsSection);
     const automodreasonsandweights = getReasonsAndWeightsValues(reasonsWeightsSection);
     const responses = getSectionValues(Responses, 'response');
     const staffroles = [adminRoleInput.value.trim(), modRoleInput.value.trim(), jrRoleInput.value.trim()];
 
-    const config = { modChannels, publicChannels, generalchannels, reactions, automodsettings: { ...automodThresholds, messagereasonsandweights, automodreasonsandweights, }, Stages: getAutomodStageValues(elements.automodStagesSection), ...getXpCurveValues(elements.xpSection), responses, staffroles, verifiedRole: verifiedRoleInput.value.trim() };
+    const config = {
+        modChannels,
+        publicChannels,
+        generalchannels,
+        reactions,
+        automodsettings: { ...automodThresholds, messagereasonsandweights, automodreasonsandweights },
+        ...(includeTwitchSettings ? {
+            twitchAutomodSettings: {
+                ...getSectionValues(elements.twitchAutomodSection, 'automod'),
+                messagereasonsandweights: getMessageReasonsWeightsValues(elements.twitchMessageReasonsWeightsSection),
+                stages: getAutomodStageValues(elements.twitchAutomodStagesSection),
+            },
+        } : {}),
+        Stages: getAutomodStageValues(elements.automodStagesSection),
+        ...getXpCurveValues(elements.xpSection),
+        responses,
+        staffroles,
+        verifiedRole: verifiedRoleInput.value.trim(),
+    };
     return config;
 }
 function showMessage(message: string, colorClass: string) {
@@ -1178,22 +1221,18 @@ function showMessage(message: string, colorClass: string) {
 // --- Guild list / selection ------------------------------------------------
 
 function createGuildAvatar(guild: GuildGridSummary | undefined) {
-    const avatar = document.createElement('span');
-    avatar.className = 'relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gray-600 text-lg font-semibold text-gray-200';
-    avatar.setAttribute('aria-hidden', 'true');
-    avatar.textContent = guild?.name?.trim().split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase() || '?';
+    const avatar = cloneTemplateElement('guildAvatarTemplate');
+    const initials = avatar.querySelector<HTMLElement>('[data-guild-avatar-initials]');
+    const image = avatar.querySelector<HTMLImageElement>('[data-guild-avatar-image]');
+    if (!initials || !image) throw new Error('Invalid guild avatar template.');
+    initials.textContent = guild?.name?.trim().split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase() || '?';
 
     if (guild?.icon) {
         const format = guild.icon.startsWith('a_') ? 'gif' : 'png';
-        const image = document.createElement('img');
-        image.className = 'absolute inset-0 h-full w-full object-cover';
-        image.alt = '';
         image.src = `https://cdn.discordapp.com/icons/${encodeURIComponent(guild.guildId)}/${encodeURIComponent(guild.icon)}.${format}?size=128`;
         image.addEventListener('error', () => image.remove(), { once: true });
-        avatar.appendChild(image);
-    }
-    if (guild && guild.role === "invite")
-        avatar.classList.add('grayscale')
+    } else image.remove();
+    if (guild?.role === 'invite') avatar.classList.add('grayscale');
     return avatar;
 }
 
@@ -1208,46 +1247,35 @@ function renderGuildGrid() {
         return;
     }
 
-    guildSummaries.sort((a, b) => roleOrder[a.role] - roleOrder[b.role]).forEach(guild => {
+    guildSummaries.sort((a, b) => getGuildRoleOrder(a.role) - getGuildRoleOrder(b.role)).forEach(guild => {
         const inviteOnly = !guild.hasConfig;
-        const card = document.createElement(inviteOnly ? 'a' : 'button');
-        card.className = inviteOnly
-            ? 'flex min-h-32 flex-col items-center justify-center gap-2 rounded-lg border border-gray-700 bg-gray-900 p-3 text-center text-gray-400 transition-colors hover:border-gray-500 hover:bg-gray-800 focus:border-gray-500 focus:outline-none focus:ring-2 focus:ring-gray-500'
-            : 'flex min-h-32 flex-col items-center justify-center gap-2 rounded-lg border border-gray-600 bg-gray-800 p-3 text-center text-gray-200 transition-colors hover:border-blue-400 hover:bg-gray-700 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-400';
-        if (inviteOnly && card instanceof HTMLAnchorElement) {
-            card.href = `https://discord.com/oauth2/authorize?client_id=1420927654701301951&permissions=1202859404454&integration_type=0&scope=bot+applications.commands&guild_id=${guild.guildId}&disable_guild_select=true`;
-            card.target = '_blank';
-            card.rel = 'noopener noreferrer';
+        const card = cloneTemplateElement(inviteOnly ? 'inviteGuildCardTemplate' : 'guildSelectCardTemplate');
+        const avatarSlot = card.querySelector<HTMLElement>('[data-guild-card-avatar]');
+        const name = card.querySelector<HTMLElement>('[data-guild-card-name]');
+        if (!avatarSlot || !name) throw new Error('Invalid guild summary card template.');
+        avatarSlot.replaceWith(createGuildAvatar(guild));
+        name.textContent = guild.name ?? 'Unknown guild';
+
+        if (inviteOnly) {
+            if (!(card instanceof HTMLAnchorElement)) throw new Error('Invite guild card template must contain a link.');
+            card.href = `https://discord.com/oauth2/authorize?client_id=1420927654701301951&permissions=1202859404454&integration_type=0&scope=bot+applications.commands&guild_id=${encodeURIComponent(guild.guildId)}&disable_guild_select=true`;
             card.setAttribute('aria-label', `Add the bot to ${guild.name}`);
-        } else if (card instanceof HTMLButtonElement) {
-            card.type = 'button';
+        } else {
+            if (!(card instanceof HTMLButtonElement)) throw new Error('Selectable guild card template must contain a button.');
+            const role = card.querySelector<HTMLElement>('[data-guild-card-role]');
+            if (!role) throw new Error('Selectable guild card template is missing its role label.');
+            role.textContent = guild.role;
             card.dataset.guildId = guild.guildId;
             card.setAttribute('aria-pressed', guildSelect.value);
             card.classList.toggle('border-blue-400', guild.guildId === guildSelect.value);
             card.classList.toggle('bg-gray-700', guild.guildId === guildSelect.value);
+            card.addEventListener('click', () => {
+                guildSelect.value = guild.guildId;
+                renderGuildGrid();
+                guildSelectGrid.querySelector<HTMLButtonElement>(`[data-guild-id="${CSS.escape(guild.guildId)}"]`)?.focus();
+                guildSelect.dispatchEvent(new Event('change', { bubbles: true }));
+            });
         }
-        card.appendChild(createGuildAvatar(guild));
-        const name = document.createElement('span');
-        name.className = 'w-full truncate font-medium';
-        name.textContent = guild.name ?? 'Unknown guild';
-        card.appendChild(name);
-        if (inviteOnly) {
-            const prompt = document.createElement('span');
-            prompt.className = 'text-xs text-gray-500';
-            prompt.textContent = 'Click to add bot';
-            card.appendChild(prompt);
-        } else {
-            const role = document.createElement('span');
-            role.className = 'text-xs capitalize text-gray-400';
-            role.textContent = guild.role;
-            card.appendChild(role);
-        }
-        if (card instanceof HTMLButtonElement) card.addEventListener('click', () => {
-            guildSelect.value = guild.guildId;
-            renderGuildGrid();
-            guildSelectGrid.querySelector<HTMLButtonElement>(`[data-guild-id="${CSS.escape(guild.guildId)}"]`)?.focus();
-            guildSelect.dispatchEvent(new Event('change', { bubbles: true }));
-        });
         guildSelectGrid.appendChild(card);
     });
 }
@@ -1262,13 +1290,12 @@ async function refreshGuildSelect() {
     const response = await fetch(`/api/auth/me`, { credentials: 'include' });
     const res: { user?: APIUser; guilds?: Array<GuildGridSummary>; loggedIn?: boolean; twitchConnected?: boolean } = await response.json();
     connectTwitchBtn.dataset.connected = String(res.twitchConnected === true);
-    connectTwitchBtn.textContent = res.twitchConnected ? 'Unlink Twitch Module' : 'Connect Twitch Bot';
+    connectTwitchBtn.textContent = res.twitchConnected ? 'Unlink Twitch Chat Module' : 'Link Twitch Chat Module';
     if (res.user) {
         setDiscordUserAvatar(res.user);
         guildSelectGrid.classList.remove('hidden');
         loginBtn.classList.add('hidden');
         logoutBtn.classList.remove('hidden');
-
         authStatus.textContent = `${res.user.username}`;
     } else {
         setDiscordUserAvatar();
@@ -1287,7 +1314,7 @@ async function refreshGuildSelect() {
             await loadSelectedGuild(null);
             return;
         }
-        guildSummaries.sort((a, b) => roleOrder[a.role] - roleOrder[b.role]).filter(guild => guild.hasConfig && guild.role !== 'invite').forEach(guild => {
+        guildSummaries.sort((a, b) => getGuildRoleOrder(a.role) - getGuildRoleOrder(b.role)).filter(guild => guild.hasConfig && guild.role !== 'invite').forEach(guild => {
             const option = document.createElement('option');
             option.value = guild.guildId;
             option.textContent = `${guild.name ?? 'Unknown guild'} (${guild.role})`;
@@ -1309,6 +1336,7 @@ function setGuildRoles(roles: APIRole[]) {
 }
 async function loadSelectedGuild(guildId: string | null = null) {
     const { deleteConfigBtn, saveConfigBtn, buttonColumnText, channelsContainer, adminRoleInput, modRoleInput, jrRoleInput, connectTwitchBtn } = elements;
+    setTwitchSettingsAvailability(false);
     if (!guildId) {
         deleteConfigBtn.classList.add('hidden');
         saveConfigBtn.classList.add('hidden');
@@ -1335,10 +1363,7 @@ async function loadSelectedGuild(guildId: string | null = null) {
         const res = await fetch(`/api/${encodeURIComponent(guildId)}`, { method: 'GET', credentials: 'include', cache: 'no-store' });
         if (!res.ok) throw new Error(`Failed to load guild ${guildId} (${res.status})`);
         const doc: GuildConfigDoc = await res.json();
-        if (guildconfig.role === 'owner') {
-            connectTwitchBtn.dataset.connected = String(doc.twitchConnected === true);
-            connectTwitchBtn.textContent = doc.twitchConnected ? 'Unlink Twitch Module' : 'Link Twitch Module';
-        }
+        setTwitchSettingsAvailability(doc.twitchConnected === true);
         currentAutomodRules = doc.rules
         currentGuildChannels = doc.guildChannels || [];
         staffRoles = doc.staffRoles
@@ -1361,64 +1386,48 @@ async function loadSelectedGuild(guildId: string | null = null) {
 }
 // --- Config rendering ------------------------------------------------------
 
-const LOG_CHANNEL_LABELS: Record<string, string> = {
-    mutelogChannel: 'Moderation Actions Channel',
-    deletedlogChannel: 'Deleted Message Events',
-    welcomeChannel: 'User joins/leaves',
-    updatedlogChannel: 'Edited Message Events',
-    namelogChannel: 'Username change Events',
-    banlogChannel: 'Ban Events',
-    appealChannel: 'Ban Appeals Channel',
-    applicationChannel: 'Application Submitting',
-    adminChannel: 'Admin Chat',
-    applyChannel: 'Staff Applications',
-    voicelogChannel: 'Voice chat events',
-};
-
 function renderConfig(config: GuildConfigDoc) {
-    const sections: Array<{ key: 'modChannels' | 'publicChannels' | 'reactions' | 'responses', elementKey: keyof typeof elements, type: SectionType }> = [
-        { key: 'modChannels', elementKey: 'modChannelsSection', type: 'mod' },
-        { key: 'publicChannels', elementKey: 'publicChannelsSection', type: 'public' },
-        { key: 'reactions', elementKey: 'reactionsSection', type: 'reaction' },
-        { key: 'responses', elementKey: 'Responses', type: 'response' },
-    ];
-    sections.forEach(({ key, elementKey, type }) => {
-        renderSection(elements[elementKey], config[key] || {}, type);
-    })
-    // automodsettings is now consolidated: flat thresholds + two nested reason/weight maps.
-    const { messagereasonsandweights, automodreasonsandweights, ...automodThresholds } = config.automodsettings ?? ({} as AutomodSettings);
+    renderSection(elements.modChannelsSection, config.modChannels || {}, 'mod');
+    renderSection(elements.publicChannelsSection, config.publicChannels || {}, 'public');
+    renderSection(elements.reactionsSection, config.reactions || {}, 'reaction');
+    renderSection(elements.Responses, config.responses || {}, 'response');
+    // Twitch AutoMod settings migrate from the previous shared values on first save.
+    const { messagereasonsandweights = {}, automodreasonsandweights, ...automodThresholds } = config.automodsettings ?? ({} as AutomodSettings);
+    const twitchSettings = config.twitchAutomodSettings ?? {};
     const twitchThresholds = {
-        Duplicatespamthreshold: automodThresholds.Duplicatespamthreshold ?? 3,
-        spamthreshold: automodThresholds.spamthreshold ?? 4,
-        capsthreshold: automodThresholds.capsthreshold ?? 0.7,
+        Duplicatespamthreshold: twitchSettings.Duplicatespamthreshold ?? 3,
+        spamthreshold: twitchSettings.spamthreshold ?? 4,
+        capsthreshold: twitchSettings.capsthreshold ?? 0.7,
     };
-    const generalThresholds = Object.fromEntries(
-        Object.entries(automodThresholds).filter(([key]) => !TWITCH_AUTOMOD_THRESHOLD_KEYS.has(key)),
-    );
-    renderSection(elements.automodSection, generalThresholds, 'automod');
+    renderSection(elements.automodSection, {
+        Duplicatespamthreshold: 3,
+        spamthreshold: 4,
+        capsthreshold: 0.7,
+        mediathreshold: 1,
+        messagethreshold: 10,
+        ...automodThresholds,
+    }, 'automod');
     renderSection(elements.twitchAutomodSection, twitchThresholds, 'automod');
+    const discordStages = config.Stages?.length ? config.Stages : [{ label: 'Warning', minutes: 0 }];
     elements.automodStagesSection.innerHTML = '';
-    const stages = config.Stages?.length ? config.Stages : [{ label: 'Warning', minutes: 0 }];
-    stages.forEach(stage => createAutomodStageInput(elements.automodStagesSection, stage));
+    discordStages.forEach(stage => createAutomodStageInput(elements.automodStagesSection, stage));
+    const twitchStages = twitchSettings.stages?.length ? twitchSettings.stages : [{ label: 'Warning', minutes: 0 }];
+    elements.twitchAutomodStagesSection.innerHTML = '';
+    twitchStages.forEach(stage => createAutomodStageInput(elements.twitchAutomodStagesSection, stage));
     renderXpCurveSection(elements.xpSection, config);
-    const messageReasons = messagereasonsandweights || {};
     const twitchMessageReasons = Object.fromEntries(
-        Object.entries(messageReasons).filter(([key]) => TWITCH_MESSAGE_REASON_KEYS.has(key)),
-    );
-    const otherMessageReasons = Object.fromEntries(
-        Object.entries(messageReasons).filter(([key]) => !TWITCH_MESSAGE_REASON_KEYS.has(key)),
+        Object.entries(twitchSettings.messagereasonsandweights ?? {}),
     );
     renderMessageReasonsWeightsSection(
         elements.messageReasonsWeightsSection,
         elements.addMessageReasonButtons,
-        otherMessageReasons,
-        MESSAGE_REASON_CATEGORIES.filter(category => !TWITCH_MESSAGE_REASON_KEYS.has(category.key)),
+        messagereasonsandweights,
     );
     renderMessageReasonsWeightsSection(
         elements.twitchMessageReasonsWeightsSection,
         elements.twitchAddMessageReasonButtons,
         twitchMessageReasons,
-        MESSAGE_REASON_CATEGORIES.filter(category => TWITCH_MESSAGE_REASON_KEYS.has(category.key)),
+        true,
     );
     renderReasonsAndWeightsSection(elements.reasonsWeightsSection, automodreasonsandweights, currentAutomodRules);
     renderArraySection(elements.GeneralChannelsSection, config.generalchannels || []);
@@ -1426,33 +1435,47 @@ function renderConfig(config: GuildConfigDoc) {
 }
 function renderSection(container: HTMLElement, data: Record<string, unknown>, type: SectionType) {
     container.innerHTML = '';
+    const logChannelLabels = document.getElementById('logChannelLabels');
+    const automodThresholdFields = document.getElementById('automodThresholdFields');
     for (const key in data) {
         if (!Object.hasOwnProperty.call(data, key)) continue;
 
         if (type === 'mod') {
             const div = document.createElement('div');
             div.classList.add('row', 'relative');
+            const label = logChannelLabels instanceof HTMLTemplateElement
+                ? Array.from(logChannelLabels.content.querySelectorAll<HTMLElement>('[data-log-channel-key]'))
+                    .find(item => item.dataset.logChannelKey === key)?.textContent?.trim() || key
+                : key;
             div.innerHTML = `
-                    <span class="field-label" data-channel-name="${key}">${LOG_CHANNEL_LABELS[key] ?? key}</span>
+                    <span class="field-label" data-channel-name="${key}">${label}</span>
                     <select class="field" data-channel-id="${key}">${buildChannelOptionsHtml(data[key] as string)}</select>
                 `;
             div.querySelector('span')!.dataset.channelName = key;
             container.appendChild(div);
         } else if (type === 'automod') {
-            const div = document.createElement('div');
-            div.classList.add('row', 'relative');
-            const label = AUTOMOD_THRESHOLD_LABELS[key] ?? key;
-            const twitchThreshold = TWITCH_AUTOMOD_THRESHOLD_KEYS.has(key);
-            const capThreshold = key === 'capsthreshold';
-            const min = capThreshold || key === 'mediathreshold' ? '0' : '1';
-            const input = twitchThreshold
-                ? `<input type="number" value="${data[key] ?? ''}" min="${min}" ${capThreshold ? 'max="1" step="any"' : 'step="1"'} required class="field" data-automod-value="">`
-                : `<input type="text" value="${data[key] ?? ''}" class="field" data-automod-value="">`;
-            div.innerHTML = `
-                    <span class="field-label" data-automod-name="${key}">${label}</span>
-                    ${input}
+            const thresholdDefinition = automodThresholdFields instanceof HTMLTemplateElement
+                ? Array.from(automodThresholdFields.content.querySelectorAll<HTMLElement>('[data-automod-key]'))
+                    .find(item => item.dataset.automodKey === key)
+                : null;
+            if (thresholdDefinition) {
+                const row = thresholdDefinition.cloneNode(true) as HTMLElement;
+                row.classList.add('row', 'relative');
+                const nameElement = row.querySelector<HTMLElement>('[data-automod-name]');
+                const valueElement = row.querySelector<HTMLInputElement>('[data-automod-value]');
+                if (!nameElement || !valueElement) throw new Error(`Invalid AutoMod threshold markup for "${key}".`);
+                nameElement.dataset.automodName = key;
+                valueElement.value = String(data[key] ?? '');
+                container.appendChild(row);
+            } else {
+                const div = document.createElement('div');
+                div.classList.add('row', 'relative');
+                div.innerHTML = `
+                    <span class="field-label" data-automod-name="${key}">${key}</span>
+                    <input type="text" value="${data[key] ?? ''}" class="field" data-automod-value>
                 `;
-            container.appendChild(div);
+                container.appendChild(div);
+            }
         } else {
             createChannelInput(container, key, data[key] as string | string[], type);
         }
@@ -1464,31 +1487,47 @@ function renderReasonsAndWeightsSection(container: HTMLElement, reasonsandweight
         createReasonWeightInput(container, ruleOptions, key, obj.reason, obj.weight)
     );
 }
+function getMessageReasonCategories(twitchOnly: boolean) {
+    const template = document.getElementById('messageReasonCategories');
+    if (!(template instanceof HTMLTemplateElement)) throw new Error('Missing message reason category markup.');
+    return Array.from(template.content.querySelectorAll<HTMLButtonElement>('[data-message-reason]'))
+        .filter(button => !twitchOnly || button.hasAttribute('data-twitch-reason'))
+        .map(button => {
+            const key = button.dataset.messageReason;
+            if (!key) throw new Error('Message reason markup is missing its data key.');
+            return { key, label: button.textContent?.trim() || key };
+        });
+}
 function renderMessageReasonsWeightsSection(
     container: HTMLElement,
     buttonsContainer: HTMLElement,
     data: Record<string, ReasonWeight>,
-    categories: { key: string; label: string }[] = MESSAGE_REASON_CATEGORIES,
+    twitchOnly = false,
 ) {
+    const categories = getMessageReasonCategories(twitchOnly);
     container.innerHTML = '';
     const active = new Set(Object.keys(data || {}));
 
     function addRow(key: string, reason = '', weight = 1) {
         const cat = categories.find(c => c.key === key);
-        const div = document.createElement('div');
-        div.classList.add('flex', 'items-center', 'gap-2');
-        div.dataset.mrwKey = key;
-        div.innerHTML = `
-            <span class="field-label" style="min-width:200px">${cat ? cat.label : key}</span>
-            <input type="text" placeholder="Reason" value="${reason}" class="field" data-mrw-reason>
-            <input type="number" step="1" placeholder="Weight" value="${weight}" class="field" data-mrw-weight>
-            <button class="remove-btn">&times;</button>`;
-        div.querySelector<HTMLElement>('.remove-btn')!.onclick = () => {
-            div.remove();
+        const row = cloneTemplateElement('messageReasonWeightInputTemplate');
+        const label = row.querySelector<HTMLElement>('[data-mrw-label]');
+        const reasonInput = row.querySelector<HTMLInputElement>('[data-mrw-reason]');
+        const weightInput = row.querySelector<HTMLInputElement>('[data-mrw-weight]');
+        const removeButton = row.querySelector<HTMLButtonElement>('[data-remove-message-reason]');
+        if (!label || !reasonInput || !weightInput || !removeButton) {
+            throw new Error('Invalid message reason weight input template.');
+        }
+        row.dataset.mrwKey = key;
+        label.textContent = cat?.label ?? key;
+        reasonInput.value = reason;
+        weightInput.value = String(weight);
+        removeButton.addEventListener('click', () => {
+            row.remove();
             active.delete(key);
             drawButtons();
-        };
-        container.appendChild(div);
+        });
+        container.appendChild(row);
     }
 
     function drawButtons() {
@@ -1514,19 +1553,9 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
     const keys = Object.keys(messageConfigsDraft);
     activeEmbedKey = keys.includes(activeEmbedKey) ? activeEmbedKey : (keys[0] || '');
 
-    container.innerHTML = `
-       <div class="flex flex-wrap items-center gap-2">
-        <select id="embedSelect" class="field"></select>
-        <button type="button" id="deleteEmbedBtn" class="remove-btn" style="max-width:200px">Delete</button>
-        <span id="orSeparator" class="text-gray-300 font-semibold shrink-0">- or -</span>
-        <button type="button" id="createEmbedBtn" class="add-btn" style="max-width:200px">+ New Embed</button>
-        <button type="button" id="saveEmbedBtn" class="action-btn bg-green-500 hover:bg-green-600" style="max-width:200px">Save Embed</button>
-        <button type="button" id="pushEmbedBtn" class="action-btn bg-purple-500 hover:bg-purple-600" style="max-width:220px">Push to Discord</button>
-    </div>
-    <p id="v1info" class="text-sm text-gray-400 mt-2">At least one of Title, Description, or Author Name is required.</p>
-    <p class="text-xs text-yellow-400 mt-1 hidden" id="pushEmbedHint">Push saves this embed's current form contents, then sends or updates its Discord message. Use Save separately to persist other configuration changes.</p>
-    <div id="embedFormFields" class="space-y-4 mt-2"></div>
-    `;
+    const sectionTemplate = el('embedSectionTemplate');
+    if (!(sectionTemplate instanceof HTMLTemplateElement)) throw new Error('Missing embed section template.');
+    container.replaceChildren(sectionTemplate.content.cloneNode(true));
     const v1info = container.querySelector('#v1info')!;
     const select = container.querySelector<HTMLSelectElement>('#embedSelect')!;
     const deleteBtn = container.querySelector('#deleteEmbedBtn')as HTMLButtonElement ;
@@ -1547,9 +1576,21 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
     saveEmbedBtn.classList.toggle('hidden', !hasEmbeds);
     orSeparator.classList.toggle('hidden', !hasEmbeds);
     pushBtn.classList.toggle('hidden', !hasEmbeds);
-    select.innerHTML = hasEmbeds
-        ? keys.map(k => `<option value="${k}" ${k === activeEmbedKey ? 'selected' : ''}>${k}</option>`).join('')
-        : '<option value="">-- No embeds yet, create one --</option>';
+    select.replaceChildren();
+    if (hasEmbeds) {
+        keys.forEach(key => {
+            const option = document.createElement('option');
+            option.value = key;
+            option.textContent = key;
+            option.selected = key === activeEmbedKey;
+            select.appendChild(option);
+        });
+    } else {
+        const option = document.createElement('option');
+        option.value = '';
+        option.textContent = '-- No embeds yet, create one --';
+        select.appendChild(option);
+    }
 
     select.addEventListener('change', () => {
         activeEmbedKey = select.value;
@@ -1629,37 +1670,19 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
         }
     });
     createBtn.addEventListener('click', () => {
-        let nameInput = container.querySelector('#newEmbedNameInput') as HTMLInputElement;
-
-        // First click: reveal the name input, format switch, and warning; switch the button into "confirm" mode.
+        const nameInput = container.querySelector<HTMLInputElement>('#newEmbedNameInput');
         if (!nameInput) {
-            nameInput = document.createElement('input');
-            nameInput.type = 'text';
-            nameInput.id = 'newEmbedNameInput';
-            nameInput.className = 'field';
-            nameInput.placeholder = 'new-embed-key';
-            nameInput.style.maxWidth = '200px';
-            createBtn.insertAdjacentElement('beforebegin', nameInput);
-
-            const formatSelect = document.createElement('select');
-            formatSelect.id = 'newEmbedFormatSelect';
-            formatSelect.className = 'field';
-            formatSelect.style.maxWidth = '160px';
-            formatSelect.innerHTML = `
-                <option value="v1">Standard Embed</option>
-                <option value="v2">Components V2</option>
-            `;
-            nameInput.insertAdjacentElement('afterend', formatSelect);
-
-            const warning = document.createElement('p');
-            warning.id = 'newEmbedFormatWarning';
-            warning.className = 'text-sm text-yellow-400 w-full mt-1';
-            warning.textContent = "Format can't be changed after creation. Switching a message between Standard and Components V2 later means deleting the existing message on Discord and sending a new one — the bot can't convert it in place.";
-            warning.style.order = '99'
-            formatSelect.insertAdjacentElement('afterend', warning);
-            nameInput.focus();
+            const detailsTemplate = el('newEmbedDetailsTemplate');
+            if (!(detailsTemplate instanceof HTMLTemplateElement)) throw new Error('Missing new embed details template.');
+            const details = detailsTemplate.content.cloneNode(true);
+            const newNameInput = details.querySelector<HTMLInputElement>('#newEmbedNameInput');
+            if (!newNameInput || !details.querySelector<HTMLSelectElement>('#newEmbedFormatSelect')) {
+                throw new Error('Invalid new embed details template.');
+            }
+            createBtn.before(details);
+            newNameInput.focus();
             createBtn.textContent = 'Confirm';
-            nameInput.addEventListener('keydown', (e) => {
+            newNameInput.addEventListener('keydown', (e: KeyboardEvent) => {
                 if (e.key === 'Enter') { e.preventDefault(); createBtn.click(); }
             });
             return;
@@ -1670,7 +1693,8 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
         if (!name) { showMessage('Enter a key name for the new embed.', 'bg-yellow-500'); return; }
         if (messageConfigsDraft[name]) { showMessage(`"${name}" already exists.`, 'bg-yellow-500'); return; }
 
-        const format = container.querySelector('#newEmbedFormatSelect') as HTMLSelectElement
+        const format = container.querySelector<HTMLSelectElement>('#newEmbedFormatSelect');
+        if (!format) throw new Error('New embed format selector is missing.');
         messageConfigsDraft[name] = format.value === 'v2'
             ? { channelid: '', format: 'v2', components: [] }
             : { channelid: '', format: 'v1', embeds: [blankEmbed()] };
@@ -1722,9 +1746,6 @@ function initTabs() {
             const targetId = tab.getAttribute('data-target')!;
             document.getElementById(targetId)!.classList.remove('hidden');
             tab.classList.add('tab-btn-active');
-
-            // Close the mobile dropdown after picking a tab. No-op on desktop —
-            // the CSS media query keeps #tabBar visible regardless of this class.
             tabBar.classList.remove('mobile-open');
             hamburgerBtn.setAttribute('aria-expanded', 'false');
         });
@@ -1769,8 +1790,7 @@ elements.connectTwitchBtn!.addEventListener('click', async () => {
         const response = await fetch(`/api/auth/twitch?guildId=${encodeURIComponent(elements.guildSelect.value)}`, { method: 'DELETE', credentials: 'include' });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || 'Could not unlink Twitch');
-        elements.connectTwitchBtn.dataset.connected = 'false';
-        elements.connectTwitchBtn.textContent = 'Connect Twitch Bot';
+        setTwitchSettingsAvailability(false);
         showMessage('Twitch account unlinked.', 'bg-green-500');
     } catch (error) {
         showMessage(`Twitch unlink failed: ${errMsg(error)}`, 'bg-red-500');
@@ -1792,21 +1812,21 @@ elements.logoutBtn!.addEventListener('click', async () => {
 });
 elements.addPublicChannelBtn.addEventListener('click', () => createChannelInput(elements.publicChannelsSection, '', '', 'public'));
 elements.addMediaBtn.addEventListener('click', () => {
-    const div = document.createElement('div');
-    div.classList.add('flex', 'items-center', 'gap-2');
-    div.innerHTML = `
-    <select class="field" data-array-value="channel">${buildChannelOptionsHtml('')}</select>
-    <button class="remove-btn">&times;</button>`;
-    div.querySelector<HTMLElement>('.remove-btn')!.onclick = () => div.remove();
-    elements.GeneralChannelsSection.appendChild(div);
+    elements.GeneralChannelsSection.appendChild(createArrayChannelInput());
 });
 elements.addReactionBtn.addEventListener('click', () => createChannelInput(elements.reactionsSection, '', '', 'reaction'));
 elements.addStringBtn.addEventListener('click', () => createChannelInput(elements.Responses, '', '', 'response'));
 elements.addReasonWeightBtn.addEventListener('click', () => createReasonWeightInput(elements.reasonsWeightsSection, currentAutomodRules, '', '', 1));
 elements.addAutomodStageBtn.addEventListener('click', () => createAutomodStageInput(elements.automodStagesSection, { label: '', minutes: 0 }));
+elements.addTwitchAutomodStageBtn.addEventListener('click', () => createAutomodStageInput(elements.twitchAutomodStagesSection, { label: '', minutes: 0 }));
 elements.saveConfigBtn.addEventListener('click', async () => {
-    const invalidAutomodInput = [...elements.twitchAutomodSection.querySelectorAll<HTMLInputElement>('[data-automod-value]')]
-        .find(input => !input.value.trim() || !input.checkValidity());
+    const includeTwitchSettings = elements.connectTwitchBtn.dataset.connected === 'true';
+    const invalidAutomodInput = [
+        ...elements.automodSection.querySelectorAll<HTMLInputElement>('[data-automod-value]'),
+        ...(includeTwitchSettings
+            ? [...elements.twitchAutomodSection.querySelectorAll<HTMLInputElement>('[data-automod-value]')]
+            : []),
+    ].find(input => input.type === 'number' && (!input.value.trim() || !input.checkValidity()));
     if (invalidAutomodInput) {
         invalidAutomodInput.reportValidity();
         showMessage('AutoMod thresholds must be valid numbers within their allowed ranges.', 'bg-red-500');
@@ -1816,7 +1836,8 @@ elements.saveConfigBtn.addEventListener('click', async () => {
         showMessage('Admin and Mod Role IDs are both required (Staff Roles tab).', 'bg-red-500');
         return;
     }
-    if (!hasValidAutomodStages(elements.automodStagesSection)) {
+    if (!hasValidAutomodStages(elements.automodStagesSection)
+        || (includeTwitchSettings && !hasValidAutomodStages(elements.twitchAutomodStagesSection))) {
         showMessage('Add at least one stage, and give each stage a label and a whole-number mute duration of 0 or more.', 'bg-red-500');
         return;
     }
@@ -1824,7 +1845,7 @@ elements.saveConfigBtn.addEventListener('click', async () => {
         showMessage('XP curve values must be valid numbers; base multiplier and exponent must be nonnegative, and rounding divisor must be greater than 0.', 'bg-red-500');
         return;
     }
-    const config = getFormValues();
+    const config = getFormValues(includeTwitchSettings);
     try {
         const res = await fetch(`/api/${encodeURIComponent(elements.guildSelect.value)}`, {
             method: 'PUT',
