@@ -354,7 +354,7 @@ commands.set('modlogs', async (Interaction, guildconfig) => {
     const LOG_COLORS: Record<string, number> = { warn: 0xffcc00, mute: 0xff4444, ban: 0xd10000, kick: 0x838383 };
     const embed = new EmbedBuilder()
         .setColor(LOG_COLORS[p.type] ?? 0x838383)
-        .setThumbnail(user.avatarURL())
+        .setThumbnail(targetUser.avatarURL())
         .addFields(
             { name: '**Member:**', value: `<@${targetUser.id}>`, inline: true },
             { name: '**type:**', value: `\`${p.type}\``, inline: true },
@@ -1239,7 +1239,7 @@ client.on('messageCreate', async (message) => {
     }
 });
 client.on('messageDeleteBulk', async (messages) => {
-    messages.forEach(async (deletedData) => {
+    messages.first(10).forEach(async (deletedData) => {
         const { id, channelId, guildId, stickers, attachments, author, content, guild } = deletedData;
         if (deletedData.partial || !author || author.bot) return;
         const imageAttachments = attachments.filter(att => att.contentType?.startsWith('image/')).map(att => att.proxyURL);
@@ -1249,7 +1249,7 @@ client.on('messageDeleteBulk', async (messages) => {
             .addSectionComponents({
                 type: ComponentType.Section,
                 components: [{
-                    type: ComponentType.TextDisplay, content: `Message by ${author} was deleted in <#${channelId}>\n\n${content || 'No text content'}`
+                    type: ComponentType.TextDisplay, content: `Message by ${author} was deleted in <#${channelId}>\n\n${content ?? 'No text content'}`
                 }],
                 accessory: { type: ComponentType.Thumbnail, media: { url: author.avatarURL() ?? author.defaultAvatarURL } }
             })
@@ -1528,7 +1528,7 @@ client.on('interactionCreate', async (interaction) => {
                 const mod = await client.users.fetch(logs[idx].moderatorId);
                 const embed = new EmbedBuilder()
                     .setColor(LOG_COLORS[p.type] ?? 0x838383)
-                    .setThumbnail(user.avatarURL())
+                    .setThumbnail(targetUser.avatarURL())
                     .addFields(
                         { name: '**Member:**', value: `<@${targetUser.id}>`, inline: true },
                         { name: '**type:**', value: `\`${p.type}\``, inline: true },
