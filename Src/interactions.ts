@@ -72,7 +72,7 @@ serve({
             const config = await guildconfigs.findOne({ guildId }, { projection: { staffroles: 1, ownerId: 1 } });
             if (!config) return new Response('Guild Not found', { status: StatusCodes.NOT_FOUND });
             if (await roleFromStaffroles(session.user.id, guildId, config.staffroles, config.ownerId) !== 'owner') return new Response('Only the configured guild owner can connect Twitch', { status: StatusCodes.FORBIDDEN });
-            const userId = await authProvider.addUserForCode(code!, ['chat']);
+            const userId = await authProvider.addUserForCode(code!, ['chat', 'api']);
             const token = await authProvider.getAccessTokenForUser(userId);
             if (!token) return new Response('Twitch did not return an access token.', { status: StatusCodes.BAD_GATEWAY });
             await twitchconfig.updateOne({ guildId }, {
