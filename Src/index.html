@@ -21,7 +21,6 @@
           <div>
             <button id="loginBtn" class="auth-btn hidden bg-indigo-500 hover:bg-indigo-600">Login with
             <p class="text-sm text-gray-400"></p>
-            <button id="connectTwitchBtn" class="auth-btn hidden bg-purple-500">Connect Twitch Bot</button>
             <button id="logoutBtn" class=" auth-btn hidden bg-gray-500 hover:bg-gray-600">Logout</button>
           </div>
       </div>
@@ -111,42 +110,54 @@
             <div id="autoModContent" class="tab-content bg-gray-700 p-4 rounded-xl space-y-4 shadow-inner hidden">
               <div class="flex border-b border-gray-600">
                 <button id="automodSettingsSubtab" class="subtab-btn tab-btn tab-btn-active"
-                  data-subtarget="automodSettingsSubcontent">General Settings</button>
+                  data-subtarget="automodSettingsSubcontent">Discord AutoMod</button>
                 <button id="twitchAutoModSubtab" class="subtab-btn tab-btn"
                   data-subtarget="twitchAutoModSubcontent">Twitch Chat</button>
-                <button id="automodMessageWeightsSubtab" class="subtab-btn tab-btn"
-                  data-subtarget="automodMessageWeightsSubcontent">Message Reasons &amp;
-                  Weights</button>
-                <button id="automodWeightsSubtab" class="subtab-btn tab-btn" data-subtarget="automodWeightsSubcontent">Rule Reasons
-                  &amp;
-                  Weights</button>
-                <button id="automodStagesSubtab" class="subtab-btn tab-btn" data-subtarget="automodStagesSubcontent">Punishment
-                  Stages</button>
               </div>
-          <div id="automodSettingsSubcontent" class="subtab-content space-y-4">
-            <div id="AutomodSection"></div>
-          </div>
-  <div id="twitchAutoModSubcontent" class="subtab-content space-y-4 hidden">
-    <p class="text-sm text-gray-400">Twitch chat checks cover duplicate messages, rapid messages, and excessive caps. These thresholds, message reasons and weights, and punishment stages are shared with Discord AutoMod.</p>
-    <div id="twitchAutomodSection" class="space-y-2"></div>
-    <div id="twitchMessageReasonsWeightsSection" class="space-y-2"></div>
-    <div id="twitchAddMessageReasonButtons" class="flex gap-2 flex-wrap"></div>
-  </div>
-  <div id="automodMessageWeightsSubcontent" class="subtab-content space-y-4 hidden">
-    <p class="text-sm text-gray-400">Only active categories are enforced. Add a category to enable it and set its
-      reason/weight; remove it to disable that check entirely. Twitch-supported checks are configured in Twitch Chat.</p>
-    <div id="messageReasonsWeightsSection" class="space-y-2"></div>
-    <div id="addMessageReasonButtons" class="flex gap-2 flex-wrap"></div>
-  </div>
-  <div id="automodWeightsSubcontent" class="subtab-content space-y-4 hidden">
-    <div id="reasonsWeightsSection" class="space-y-2"></div>
-    <button id="addReasonWeightBtn" class="add-btn">Add Rule Weight</button>
-  </div>
-  <div id="automodStagesSubcontent" class="subtab-content space-y-4 hidden">
-    <p class="text-sm text-gray-400">Stages are applied in order as active warnings accumulate. A mute duration of 0 means
-      warning only; warnings beyond the last stage use the final stage.</p>
-    <div id="automodStagesSection" class="space-y-2"></div>
-    <button id="addAutomodStageBtn" type="button" class="add-btn">Add Stage</button>
+          <div id="automodSettingsSubcontent" class="subtab-content space-y-5">
+            <section class="space-y-2">
+              <h3 class="text-lg font-semibold">Thresholds</h3>
+              <div id="AutomodSection"></div>
+            </section>
+            <section class="space-y-2">
+              <h3 class="text-lg font-semibold">Message Reasons &amp; Weights</h3>
+              <p class="text-sm text-gray-400">Only active categories are enforced. Add a category to enable it and set its
+                reason/weight; remove it to disable that check entirely.</p>
+                <div id="messageReasonsWeightsSection" class="space-y-2"></div>
+                <div id="addMessageReasonButtons" class="flex gap-2 flex-wrap"></div>
+            </section>
+            <section class="space-y-2">
+              <h3 class="text-lg font-semibold">Rule Reasons &amp; Weights</h3>
+              <div id="reasonsWeightsSection" class="space-y-2"></div>
+              <button id="addReasonWeightBtn" class="add-btn">Add Rule Weight</button>
+            </section>
+            <section class="space-y-2">
+              <h3 class="text-lg font-semibold">Punishment Stages</h3>
+              <p class="text-sm text-gray-400">Stages are applied in order as active warnings accumulate. A mute duration of 0 means
+                warning only; warnings beyond the last stage use the final stage.</p>
+              <div id="automodStagesSection" class="space-y-2"></div>
+              <button id="addAutomodStageBtn" type="button" class="add-btn">Add Stage</button>
+            </section>
+            </div>
+            <div id="twitchAutoModSubcontent" class="subtab-content space-y-4 hidden">
+              <p id="twitchModuleLinkNotice" class="text-sm text-gray-400">Link the Twitch module first before configuring settings.
+              </p>
+              <button id="connectTwitchBtn" type="button" class="auth-btn hidden bg-purple-500 hover:bg-purple-600">
+                Link Twitch Chat Module
+              </button>
+              <div id="twitchAutoModSettings" class="space-y-4 hidden">
+                <p class="text-sm text-gray-400">Twitch chat moderation has its own duplicate-message, rapid-message, and
+                  excessive-caps
+                  thresholds, reason weights, and punishment stages.</p>
+                <div id="twitchAutomodSection" class="space-y-2"></div>
+                <div id="twitchMessageReasonsWeightsSection" class="space-y-2"></div>
+                <div id="twitchAddMessageReasonButtons" class="flex gap-2 flex-wrap"></div>
+                <p class="text-sm text-gray-400">Stages are applied as Twitch warnings accumulate. A timeout duration of 0 means
+                  warning
+                  only; warnings beyond the last stage use the final stage.</p>
+                <div id="twitchAutomodStagesSection" class="space-y-2"></div>
+                <button id="addTwitchAutomodStageBtn" type="button" class="add-btn">Add Twitch Stage</button>
+              </div>
   </div>
   </div>
   <div id="xpcurve" class="tab-content bg-gray-700 p-4 rounded-xl space-y-4 shadow-inner hidden">
@@ -163,6 +174,334 @@
         class="role-picker-menu hidden absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-lg bg-gray-800 border border-gray-600 shadow-lg">
       </div>
       <input type="hidden">
+    </div>
+  </template>
+  <template id="guildRoleOrder">
+    <span data-guild-role="owner" data-order="0"></span>
+    <span data-guild-role="admin" data-order="1"></span>
+    <span data-guild-role="mod" data-order="2"></span>
+    <span data-guild-role="invite" data-order="3"></span>
+  </template>
+  <template id="guildAvatarTemplate">
+    <span
+      class="relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gray-600 text-lg font-semibold text-gray-200"
+      aria-hidden="true">
+      <span data-guild-avatar-initials></span>
+      <img class="absolute inset-0 h-full w-full object-cover" alt="" data-guild-avatar-image>
+    </span>
+  </template>
+  <template id="inviteGuildCardTemplate">
+    <a class="flex min-h-32 flex-col items-center justify-center gap-2 rounded-lg border border-gray-700 bg-gray-900 p-3 text-center text-gray-400 transition-colors hover:border-gray-500 hover:bg-gray-800 focus:border-gray-500 focus:outline-none focus:ring-2 focus:ring-gray-500"
+      target="_blank" rel="noopener noreferrer">
+      <span data-guild-card-avatar></span>
+      <span class="w-full truncate font-medium" data-guild-card-name></span>
+      <span class="text-xs text-gray-500">Click to add bot</span>
+    </a>
+  </template>
+  <template id="guildSelectCardTemplate">
+    <button type="button"
+      class="flex min-h-32 flex-col items-center justify-center gap-2 rounded-lg border border-gray-600 bg-gray-800 p-3 text-center text-gray-200 transition-colors hover:border-blue-400 hover:bg-gray-700 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-400">
+      <span data-guild-card-avatar></span>
+      <span class="w-full truncate font-medium" data-guild-card-name></span>
+      <span class="text-xs capitalize text-gray-400" data-guild-card-role></span>
+    </button>
+  </template>
+  <template id="automodStageInputTemplate">
+    <div class="row items-center">
+      <span class="field-label" data-stage-index></span>
+      <input type="text" class="field" data-stage-label aria-label="Next punishment label"
+        placeholder="Next punishment label">
+      <input type="number" class="field" data-stage-minutes aria-label="Mute minutes at this stage" min="0" step="1"
+        placeholder="Mute minutes at this stage">
+      <button type="button" class="add-btn" data-stage-up title="Move stage up"
+        aria-label="Move stage up">&#8593;</button>
+      <button type="button" class="add-btn" data-stage-down title="Move stage down"
+        aria-label="Move stage down">&#8595;</button>
+      <button type="button" class="remove-btn" data-stage-remove title="Remove stage"
+        aria-label="Remove stage">&times;</button>
+    </div>
+  </template>
+  <template id="channelInputTemplate">
+    <div class="row">
+      <input type="text" class="channel-row" data-channel-name>
+      <input type="text" class="field" data-channel-id>
+      <button type="button" class="remove-btn">&times;</button>
+    </div>
+  </template>
+  <template id="publicChannelInputTemplate">
+    <div class="row">
+      <input type="text" class="channel-row" data-channel-name>
+      <select class="field" data-channel-id></select>
+      <button type="button" class="remove-btn">&times;</button>
+    </div>
+  </template>
+  <template id="reactionChannelInputTemplate">
+    <div class="row">
+      <input type="text" class="channel-row" data-channel-name>
+      <select class="field" data-channel-id multiple size="4"></select>
+      <button type="button" class="remove-btn self-start">&times;</button>
+    </div>
+  </template>
+  <template id="reasonWeightInputTemplate">
+    <div class="flex items-center gap-2">
+      <select class="field" data-rw-ruleid>
+        <option value="">-- Select Rule --</option>
+      </select>
+      <input type="text" placeholder="Reason" class="field" data-rw-reason>
+      <input type="number" step="1" placeholder="Weight" class="field" data-rw-weight>
+      <button type="button" class="remove-btn">&times;</button>
+    </div>
+  </template>
+  <template id="messageReasonWeightInputTemplate">
+    <div class="flex items-center gap-2">
+      <span class="field-label" style="min-width:200px" data-mrw-label></span>
+      <input type="text" placeholder="Reason" class="field" data-mrw-reason>
+      <input type="number" step="1" placeholder="Weight" class="field" data-mrw-weight>
+      <button type="button" class="remove-btn" data-remove-message-reason>&times;</button>
+    </div>
+  </template>
+  <template id="generalChannelInputTemplate">
+    <div class="flex items-center gap-2">
+      <select class="field" data-array-value="channel"></select>
+      <button type="button" class="remove-btn">&times;</button>
+    </div>
+  </template>
+  <template id="confirmModalTemplate">
+    <div class="fixed inset-0 bg-black flex items-center justify-center z-50 p-4">
+      <div class="bg-gray-800 rounded-xl p-6 shadow-xl w-full max-w-md space-y-4 text-center">
+        <p class="text-lg text-gray-200" data-confirm-message></p>
+        <div class="flex justify-center gap-4">
+          <button type="button"
+            class="px-6 py-2 bg-red-500 text-white font-semibold rounded-lg hover:bg-red-600 transition-colors"
+            data-confirm-yes>Yes</button>
+          <button type="button"
+            class="px-6 py-2 bg-gray-500 text-white font-semibold rounded-lg hover:bg-gray-600 transition-colors"
+            data-confirm-no>No</button>
+        </div>
+      </div>
+    </div>
+  </template>
+  <template id="embedSectionTemplate">
+    <div class="flex flex-wrap items-center gap-2">
+      <select id="embedSelect" class="field"></select>
+      <button type="button" id="deleteEmbedBtn" class="remove-btn" style="max-width:200px">Delete</button>
+      <span id="orSeparator" class="text-gray-300 font-semibold shrink-0">- or -</span>
+      <button type="button" id="createEmbedBtn" class="add-btn" style="max-width:200px">+ New Embed</button>
+      <button type="button" id="saveEmbedBtn" class="action-btn bg-green-500 hover:bg-green-600"
+        style="max-width:200px">Save Embed</button>
+      <button type="button" id="pushEmbedBtn" class="action-btn bg-purple-500 hover:bg-purple-600"
+        style="max-width:220px">Push to Discord</button>
+    </div>
+    <p id="v1info" class="text-sm text-gray-400 mt-2">At least one of Title, Description, or Author Name is required.</p>
+    <p class="text-xs text-yellow-400 mt-1 hidden" id="pushEmbedHint">Push saves this embed's current form contents, then
+      sends or updates its Discord message. Use Save separately to persist other configuration changes.</p>
+    <div id="embedFormFields" class="space-y-4 mt-2"></div>
+  </template>
+  <template id="newEmbedDetailsTemplate">
+    <input type="text" id="newEmbedNameInput" class="field" placeholder="new-embed-key" style="max-width:200px">
+    <select id="newEmbedFormatSelect" class="field" style="max-width:160px">
+      <option value="v1">Standard Embed</option>
+      <option value="v2">Components V2</option>
+    </select>
+    <p id="newEmbedFormatWarning" class="text-sm text-yellow-400 w-full mt-1" style="order:99">Format can't be changed
+      after creation. Switching a message between Standard and Components V2 later means deleting the existing message on
+      Discord and sending a new one — the bot can't convert it in place.</p>
+  </template>
+  <template id="logChannelLabels">
+    <span data-log-channel-key="mutelogChannel">Moderation Actions Channel</span>
+    <span data-log-channel-key="deletedlogChannel">Deleted Message Events</span>
+    <span data-log-channel-key="welcomeChannel">User joins/leaves</span>
+    <span data-log-channel-key="updatedlogChannel">Edited Message Events</span>
+    <span data-log-channel-key="namelogChannel">Username change Events</span>
+    <span data-log-channel-key="banlogChannel">Ban Events</span>
+    <span data-log-channel-key="appealChannel">Ban Appeals Channel</span>
+    <span data-log-channel-key="applicationChannel">Application Submitting</span>
+    <span data-log-channel-key="adminChannel">Admin Chat</span>
+    <span data-log-channel-key="applyChannel">Staff Applications</span>
+    <span data-log-channel-key="voicelogChannel">Voice chat events</span>
+  </template>
+  <template id="automodThresholdFields">
+    <div data-automod-key="Duplicatespamthreshold">
+      <span class="field-label" data-automod-name>Duplicate message threshold</span>
+      <input type="number" min="1" step="1" required class="field" data-automod-value>
+    </div>
+    <div data-automod-key="spamthreshold">
+      <span class="field-label" data-automod-name>Messages per 8 seconds</span>
+      <input type="number" min="1" step="1" required class="field" data-automod-value>
+    </div>
+    <div data-automod-key="capsthreshold">
+      <span class="field-label" data-automod-name>Uppercase ratio</span>
+      <input type="number" min="0" max="1" step="any" required class="field" data-automod-value>
+    </div>
+    <div data-automod-key="mediathreshold">
+      <span class="field-label" data-automod-name>Media threshold</span>
+      <input type="number" min="0" step="1" required class="field" data-automod-value>
+    </div>
+    <div data-automod-key="messagethreshold">
+      <span class="field-label" data-automod-name>Message threshold</span>
+      <input type="number" min="1" step="1" required class="field" data-automod-value>
+    </div>
+  </template>
+  <template id="xpCurveFields">
+    <label class="row items-center">
+      <span class="field-label">Base multiplier</span>
+      <input type="number" step="any" min="0" class="field" data-xp-field="baseMultiplier" data-xp-fallback="0"
+        aria-label="Base multiplier">
+    </label>
+    <label class="row items-center">
+      <span class="field-label">Exponent</span>
+      <input type="number" step="any" min="0" class="field" data-xp-field="exponent" data-xp-fallback="0"
+        aria-label="Exponent">
+    </label>
+    <label class="row items-center">
+      <span class="field-label">Flat offset</span>
+      <input type="number" step="any" class="field" data-xp-field="flatOffset" data-xp-fallback="0"
+        aria-label="Flat offset">
+    </label>
+    <label class="row items-center">
+      <span class="field-label">Rounding divisor</span>
+      <input type="number" step="any" min="0.000001" class="field" data-xp-field="roundToNearest" data-xp-fallback="1"
+        aria-label="Rounding divisor">
+    </label>
+  </template>
+  <template id="messageReasonCategories">
+    <button type="button" class="add-btn" data-message-reason="hasInvite">Discord Invite Link</button>
+    <button type="button" class="add-btn" data-message-reason="everyonePing">@everyone / @here Ping</button>
+    <button type="button" class="add-btn" data-message-reason="generalspam" data-twitch-reason>General Spam</button>
+    <button type="button" class="add-btn" data-message-reason="duplicateSpam" data-twitch-reason>Duplicate Message
+      Spam</button>
+    <button type="button" class="add-btn" data-message-reason="mediaViolation">Media Violation</button>
+    <button type="button" class="add-btn" data-message-reason="ForbiddenWords">Forbidden Words</button>
+    <button type="button" class="add-btn" data-message-reason="BannedWords">Banned Words</button>
+    <button type="button" class="add-btn" data-message-reason="capSpam" data-twitch-reason>Excessive Caps</button>
+    <button type="button" class="add-btn" data-message-reason="maskedLinks">Masked Links</button>
+  </template>
+  <template id="optionalEmbedFieldGroups">
+    <div class="flex flex-col" data-optional-field="color" data-optional-label="Color">
+      <span class="field-label">Color (hex, e.g. #5865F2)</span>
+      <input type="text" class="field" data-embed-field="color" placeholder="#5865F2">
+    </div>
+    <div class="flex flex-col" data-optional-field="url" data-optional-label="URL">
+      <span class="field-label">Title Link URL</span>
+      <input type="text" class="field" data-embed-field="url" placeholder="https://...">
+    </div>
+    <div class="flex flex-col" data-optional-field="image" data-optional-label="Image">
+      <span class="field-label">Image URL</span>
+      <input type="text" class="field" data-embed-field="image.url" placeholder="https://...">
+      <input type="file" class="field" accept="image/*" data-embed-image-upload="image">
+    </div>
+    <div class="flex flex-col" data-optional-field="thumbnail" data-optional-label="Thumbnail">
+      <span class="field-label">Thumbnail URL</span>
+      <input type="text" class="field" data-embed-field="thumbnail.url" placeholder="https://...">
+      <input type="file" class="field" accept="image/*" data-embed-image-upload="thumbnail">
+    </div>
+    <div class="flex flex-col" data-optional-field="footer" data-optional-label="Footer">
+      <span class="field-label">Footer Text</span>
+      <input type="text" class="field" data-embed-field="footer.text">
+      <span class="field-label">Icon URL</span>
+      <input type="text" class="field" data-embed-field="footer.icon_url" placeholder="https://...">
+    </div>
+    <div class="flex flex-col" data-optional-field="timestamp" data-optional-label="Timestamp">
+      <label class="flex items-center gap-2 text-gray-300">
+        <input type="checkbox" data-embed-field="timestamp">
+        Stamp with the time this embed is saved
+      </label>
+    </div>
+    <div class="flex flex-col" data-optional-field="fields" data-optional-label="Fields">
+      <span class="field-label">Fields</span>
+      <div data-embed-fields-list class="space-y-2"></div>
+      <button type="button" class="add-btn" data-add-embed-field>Add Field</button>
+    </div>
+    <div class="flex flex-col" data-optional-field="reactions" data-optional-label="Reaction Roles">
+      <span class="field-label">Reaction Roles</span>
+      <div data-reactions-list class="space-y-2"></div>
+      <button type="button" class="add-btn" data-add-reaction>Add Reaction</button>
+    </div>
+  </template>
+  <template id="v2RootKindOptions">
+    <button type="button" class="add-btn" data-v2-root-kind="container">+ Container</button>
+    <button type="button" class="add-btn" data-v2-root-kind="file">+ File</button>
+    <button type="button" class="add-btn" data-v2-root-kind="mediaGallery">+ Media Gallery</button>
+    <button type="button" class="add-btn" data-v2-root-kind="section">+ Section</button>
+    <button type="button" class="add-btn" data-v2-root-kind="separator">+ Separator</button>
+    <button type="button" class="add-btn" data-v2-root-kind="textDisplay">+ Text</button>
+  </template>
+  <template id="v2ComponentDefinitions">
+    <div data-v2-kind="container" data-v2-label="Container" data-v2-max-children="10">
+      <div data-v2-component-fields>
+        <div class="flex flex-col" data-v2-field="accent_color">
+          <span class="field-label">Accent Color (hex)</span>
+          <input type="text" class="field" data-v2-control>
+        </div>
+        <label class="flex items-center gap-2 text-gray-300" data-v2-field="spoiler">
+          <input type="checkbox" data-v2-control> Spoiler
+        </label>
+      </div>
+      <span data-v2-child-kind="file" data-v2-child-label="File"></span>
+      <span data-v2-child-kind="mediaGallery" data-v2-child-label="Media Gallery"></span>
+      <span data-v2-child-kind="section" data-v2-child-label="Section"></span>
+      <span data-v2-child-kind="separator" data-v2-child-label="Separator"></span>
+      <span data-v2-child-kind="textDisplay" data-v2-child-label="Text"></span>
+    </div>
+    <div data-v2-kind="section" data-v2-label="Section" data-v2-max-children="3">
+      <div data-v2-child-kind="textDisplay" data-v2-child-label="Text"></div>
+      <select class="field" data-v2-accessory-kind="thumbnail">
+        <option value="">-- Select accessory --</option>
+        <option value="thumbnail">Thumbnail</option>
+      </select>
+    </div>
+    <div data-v2-kind="textDisplay" data-v2-label="Text">
+      <div data-v2-component-fields>
+        <div class="flex flex-col" data-v2-field="content">
+          <span class="field-label">Content (markdown)</span>
+          <textarea class="field" data-v2-control></textarea>
+        </div>
+      </div>
+    </div>
+    <div data-v2-kind="thumbnail" data-v2-label="Thumbnail">
+      <div data-v2-component-fields>
+        <div class="flex flex-col" data-v2-field="media.url" data-v2-image-upload>
+          <span class="field-label">Thumbnail URL</span>
+          <input type="text" class="field" placeholder="https://..." data-v2-control>
+          <input type="file" class="field" accept="image/*" data-v2-upload>
+        </div>
+        <div class="flex flex-col" data-v2-field="description">
+          <span class="field-label">Alt text</span>
+          <input type="text" class="field" data-v2-control>
+        </div>
+        <label class="flex items-center gap-2 text-gray-300" data-v2-field="spoiler">
+          <input type="checkbox" data-v2-control> Spoiler
+        </label>
+      </div>
+    </div>
+    <div data-v2-kind="mediaGallery" data-v2-label="Media Gallery" data-v2-list="media">
+      <template data-v2-media-item>
+        <div class="row gap-2" data-v2-media-item>
+          <input type="text" class="field" placeholder="https://..." data-v2-media-field="media.url">
+          <input type="file" class="field" accept="image/*" data-v2-media-upload>
+          <input type="text" class="field" placeholder="Description" data-v2-media-field="description">
+          <label class="flex items-center gap-1 text-gray-300">
+            <input type="checkbox" data-v2-media-field="spoiler"> Spoiler
+          </label>
+          <button type="button" class="remove-btn self-start" data-v2-remove-media>&times;</button>
+        </div>
+      </template>
+      <span data-v2-add-media>Add Media</span>
+    </div>
+    <div data-v2-kind="file" data-v2-label="File" data-v2-file-upload-label="Upload file"></div>
+    <div data-v2-kind="separator" data-v2-label="Separator">
+      <div data-v2-component-fields>
+        <label class="flex items-center gap-2 text-gray-300" data-v2-field="divider">
+          <input type="checkbox" data-v2-control checked> Show divider line
+        </label>
+        <div class="flex flex-col" data-v2-field="spacing">
+          <span class="field-label">Spacing</span>
+          <select class="field" data-v2-control>
+            <option value="1">Small</option>
+            <option value="2">Large</option>
+          </select>
+        </div>
+      </div>
     </div>
   </template>
 </body>
