@@ -522,7 +522,16 @@ commands.set('link', async (interaction) => {
     const channel = options.getString('channel', true)
     const twitchUser = await apiClient.users.getUserByName(channel!)
     if (!twitchUser) return await interaction.reply({ embeds: [new EmbedBuilder({ description: `No Twitch channel found for \`${channel}\`.` })] })
-    await usersCollection.updateOne({ userId: member?.user.id, guildId: guildId }, { $set: { twitchChannelId: twitchUser.id, twitchChannelLogin: twitchUser.name } });
+    await usersCollection.updateOne({ userId: member?.user.id, guildId: guildId }, {
+        $set: {
+            twitchChannelId: twitchUser.id, twitchChannelLogin: twitchUser.name,
+            twitchMessageMarks: { "duplicateSpam": false, "generalspam": false, "capSpam": false },
+            twitchMessageTimestamps: [],
+            twitchLastMessage: null,
+            twitchRecentHashes: [],
+            twitchPunishments: []
+        }
+    });
     await interaction.reply({ embeds: [new EmbedBuilder({ description: `Level Linked to Twitch channel ${quote(twitchUser.displayName)}.` })], flags: MessageFlags.Ephemeral })
 });
 commands.set('clear', async (interaction) => {
