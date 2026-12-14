@@ -1,28 +1,5 @@
 import type { AutomodRule, AutomodSettings, GuildChannel, GuildConfigDoc, GuildGridSummary, MessageConfig, PunishmentStage, ReactionRole, ReasonWeight, SectionType, SectionValue, V2ApiComponent, V2ComponentDef, V2ContainerChild, V2Kind, XpCurveSettings } from './controller.types';
 import { type APIEmbed, type APIEmbedField, type APIRole, type APIRoleColors, type APIUser, type APITextDisplayComponent, type APIThumbnailComponent, ComponentType } from 'discord-api-types/v10';
-// --- State -------------------------------------------------------------------
-let messageConfigsDraft: Record<string, MessageConfig> = {};
-const v2FileUploads = new Map<string, File>();
-let activeEmbedKey = '';
-let currentAutomodRules: AutomodRule[] = [];
-let currentGuildRoles: APIRole[] = []
-let currentGuildChannels: GuildChannel[] = [];
-let staffRoles: APIRole[] = []
-let guildSummaries: Array<GuildGridSummary> = [];
-function queueEmbedUpload(file: File): File {
-    const extension = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0] || '';
-    const upload = new File([file], `embed-${crypto.randomUUID()}${extension}`, { type: file.type });
-    v2FileUploads.set(`${activeEmbedKey}\0${upload.name}`, upload);
-    return upload;
-}
-function queueImageUpload(file: File): File | null {
-    if (!file.type.startsWith('image/')) {
-        showMessage('Choose an image file.', 'bg-yellow-500');
-        return null;
-    }
-    return queueEmbedUpload(file);
-}
-
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
     const node = document.getElementById(id);
     if (!node) throw new Error(`#${id} not found in index.html`);
@@ -97,7 +74,51 @@ const elements = {
     buttonColumnText: el('buttoncolumnMessage'),
     channelsContainer: el('channelsContainer')
 };
-function setTwitchSettingsAvailability(isConnected: boolean) {
+class EmbedEditor {
+    messageConfigsDraft: Record<string, MessageConfig> = {};
+    readonly v2FileUploads = new Map<string, File>();
+    activeEmbedKey = '';
+
+    constructor(
+        readonly ui: typeof elements,
+        private readonly getGuildRoles: () => APIRole[],
+        private readonly getGuildChannels: () => GuildChannel[],
+    ) { }
+
+    get guildRoles(): APIRole[] {
+        return this.getGuildRoles();
+    }
+
+    get guildChannels(): GuildChannel[] {
+        return this.getGuildChannels();
+    }
+
+    queueEmbedUpload(file: File): File {
+        const extension = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0] || '';
+        const upload = new File([file], `embed-${crypto.randomUUID()}${extension}`, { type: file.type });
+        this.v2FileUploads.set(`${this.activeEmbedKey}\0${upload.name}`, upload);
+        return upload;
+    }
+
+    queueImageUpload(file: File): File | null {
+        if (!file.type.startsWith('image/')) {
+            showMessage('Choose an image file.', 'bg-yellow-500');
+            return null;
+        }
+        return this.queueEmbedUpload(file);
+    }
+
+    render(container: HTMLElement, messageConfigs: Record<string, MessageConfig>) {
+        this.messageConfigsDraft = structuredClone(messageConfigs || {});
+        const keys = Object.keys(this.messageConfigsDraft);
+        this.activeEmbedKey = keys.includes(this.activeEmbedKey) ? this.activeEmbedKey : (keys[0] || '');
+        renderEmbedSection(this, container);
+    }
+}
+function setTwitchSettingsAvailability(isConnected: boolean, isOwner = true) {
+    elements.twitchModuleLinkNotice.textContent = isOwner
+        ? 'Link the Twitch module first before configuring settings.'
+        : 'Only the guild owner can link the Twitch module before configuring settings.';
     elements.twitchModuleLinkNotice.classList.toggle('hidden', isConnected);
     elements.twitchAutoModSettings.classList.toggle('hidden', !isConnected);
     elements.connectTwitchBtn.textContent = isConnected ? 'Unlink Twitch Chat Module' : 'Link Twitch Chat Module';
@@ -118,45 +139,50 @@ function setDiscordUserAvatar(user?: APIUser) {
     }
     avatar.classList.remove('hidden');
 }
-const rolePickers = {
-    admin: makeRolePicker(elements.adminRoleInput),
-    mod: makeRolePicker(elements.modRoleInput),
-    jr: makeRolePicker(elements.jrRoleInput),
-    verified: makeRolePicker(elements.verifiedRoleInput),
-};
 function setDisabledState(el: HTMLButtonElement | HTMLSelectElement, isDisabled: boolean) {
     el.disabled = isDisabled;
     el.classList.toggle('cursor-not-allowed', isDisabled);
     el.classList.toggle('opacity-50', isDisabled);
 }
-function buildChannelOptionsHtml(selectedId: string) {
+function populateChannelOptions(select: HTMLSelectElement, selectedId: string, guildChannels: GuildChannel[]) {
     const grouped = new Map<string, GuildChannel[]>();
     const uncategorized: GuildChannel[] = [];
 
-    currentGuildChannels.forEach(ch => {
+    guildChannels.forEach(ch => {
         if (!ch.categoryName) { uncategorized.push(ch); return; }
         if (!grouped.has(ch.categoryName)) grouped.set(ch.categoryName, []);
         grouped.get(ch.categoryName)!.push(ch);
     });
 
-    let html = '<option value="">-- Select a channel --</option>';
-    uncategorized.forEach(ch => {
-        html += `<option value="${ch.id}" ${ch.id === selectedId ? 'selected' : ''}>#${ch.name}</option>`;
-    });
+    const createOption = (channel: GuildChannel) => {
+        const option = document.createElement('option');
+        option.value = channel.id;
+        option.selected = channel.id === selectedId;
+        option.textContent = `#${channel.name}`;
+        return option;
+    };
+
+    select.replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = '-- Select a channel --';
+    select.appendChild(placeholder);
+    uncategorized.forEach(channel => select.appendChild(createOption(channel)));
     for (const [categoryName, channels] of grouped) {
-        html += `<optgroup label="${categoryName}">`;
-        channels.forEach(ch => {
-            html += `<option value="${ch.id}" ${ch.id === selectedId ? 'selected' : ''}>#${ch.name}</option>`;
-        });
-        html += '</optgroup>';
+        const group = document.createElement('optgroup');
+        group.label = categoryName;
+        channels.forEach(channel => group.appendChild(createOption(channel)));
+        select.appendChild(group);
     }
-    return html;
 }
-function buildEmbedChannelOptionsHtml(selectedId: string) {
-    const options = buildChannelOptionsHtml(selectedId);
-    if (!selectedId || currentGuildChannels.some(channel => channel.id === selectedId)) return options;
-    const escapedId = selectedId.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
-    return options.replace('</option>', `</option><option value="${escapedId}" selected>Unavailable channel (${escapedId})</option>`);
+function populateEmbedChannelOptions(select: HTMLSelectElement, selectedId: string, guildChannels: GuildChannel[]) {
+    populateChannelOptions(select, selectedId, guildChannels);
+    if (!selectedId || guildChannels.some(channel => channel.id === selectedId)) return;
+    const option = document.createElement('option');
+    option.value = selectedId;
+    option.textContent = `Unavailable channel (${selectedId})`;
+    option.selected = true;
+    select.insertBefore(option, select.children[1] ?? null);
 }
 // --- API helpers ---------------------------------------------------------
 function roleColorHex(colorInt: APIRoleColors) {
@@ -501,18 +527,22 @@ function addEmbedFieldRow(list: HTMLElement, field: APIEmbedField = { name: '', 
         showMessage('Discord embeds allow a maximum of 25 fields.', 'bg-yellow-500');
         return;
     }
-    const row = document.createElement('div');
-    row.classList.add('row', 'gap-2');
-    row.innerHTML = `
-        <input type="text" placeholder="Field Name" value="${field.name || ''}" class="field-name" data-field-name>
-        <textarea placeholder="Field Value" class="field-value" data-field-value>${field.value || ''}</textarea>
-        <span class="flex items-center gap-1 text-gray-300 text-sm self-start"><input type="checkbox" data-field-inline ${field.inline ? 'checked' : ''}>Inline</span>
-        <button type="button" class="remove-btn self-start" data-remove-field-row>&times;</button>`;
-    row.querySelector('[data-remove-field-row]')!.addEventListener('click', () => row.remove());
+    const row = cloneTemplateElement('embedFieldRowTemplate');
+    const nameInput = row.querySelector<HTMLInputElement>('[data-field-name]');
+    const valueInput = row.querySelector<HTMLTextAreaElement>('[data-field-value]');
+    const inlineInput = row.querySelector<HTMLInputElement>('[data-field-inline]');
+    const removeButton = row.querySelector<HTMLButtonElement>('[data-remove-field-row]');
+    if (!nameInput || !valueInput || !inlineInput || !removeButton) {
+        throw new Error('Invalid embed field row template.');
+    }
+    nameInput.value = field.name || '';
+    valueInput.value = field.value || '';
+    inlineInput.checked = !!field.inline;
+    removeButton.addEventListener('click', () => row.remove());
     list.appendChild(row);
 }
-function syncActiveEmbedFromForm(formContainer: HTMLFormElement) {
-    if (!activeEmbedKey) return;
+function syncActiveEmbedFromForm(editor: EmbedEditor, formContainer: HTMLFormElement) {
+    if (!editor.activeEmbedKey) return;
 
     const get = (name: string) => formContainer.querySelector<HTMLInputElement>(`[data-embed-field="${name}"]`);
     const embed: APIEmbed = {};
@@ -570,17 +600,17 @@ function syncActiveEmbedFromForm(formContainer: HTMLFormElement) {
     }
 
     const channelid = formContainer.querySelector<HTMLSelectElement>('[data-embed-field="channelid"]')?.value.trim() || '';
-    const existing: MessageConfig = messageConfigsDraft[activeEmbedKey] || { channelid: '', format: 'v1' };
-    messageConfigsDraft[activeEmbedKey] = { ...existing, channelid, embeds: [embed], ...reactionsPatch, format: 'v1' };
+    const existing: MessageConfig = editor.messageConfigsDraft[editor.activeEmbedKey] || { channelid: '', format: 'v1' };
+    editor.messageConfigsDraft[editor.activeEmbedKey] = { ...existing, channelid, embeds: [embed], ...reactionsPatch, format: 'v1' };
 }
-function rerender(formContainer: HTMLElement) {
+function rerender(editor: EmbedEditor, formContainer: HTMLElement) {
     const root = formContainer.querySelector<HTMLElement>('#v2TreeRoot')!;
     root.replaceChildren();
-    const tree = messageConfigsDraft[activeEmbedKey]!.components || [];
+    const tree = editor.messageConfigsDraft[editor.activeEmbedKey]!.components || [];
     const commit = (nextTree: V2ApiComponent[]) => {
-        messageConfigsDraft[activeEmbedKey] = { ...messageConfigsDraft[activeEmbedKey], components: nextTree, format: 'v2' };
+        editor.messageConfigsDraft[editor.activeEmbedKey] = { ...editor.messageConfigsDraft[editor.activeEmbedKey], components: nextTree, format: 'v2' };
     };
-    tree.forEach((node, index) => root.appendChild(renderNode(node, () => tree.splice(index, 1), tree, commit, formContainer)));
+    tree.forEach((node, index) => root.appendChild(renderNode(editor, node, () => tree.splice(index, 1), tree, commit, formContainer)));
     const rootButtons = formContainer.querySelector('#v2RootAddButtons')!;
     const rootOptions = document.getElementById('v2RootKindOptions');
     if (!(rootOptions instanceof HTMLTemplateElement)) throw new Error('Missing Components V2 root options.');
@@ -588,16 +618,10 @@ function rerender(formContainer: HTMLElement) {
     rootButtons.querySelectorAll<HTMLButtonElement>('[data-v2-root-kind]').forEach(button => {
         const kind = button.dataset.v2RootKind;
         if (!kind || !isV2Kind(kind)) return;
-        button.addEventListener('click', () => { tree.push(createV2ApiComponent(kind)); commit(tree); rerender(formContainer); });
+        button.addEventListener('click', () => { tree.push(createV2ApiComponent(kind)); commit(tree); rerender(editor, formContainer); });
     });
 }
-function renderNode(
-    node: V2ApiComponent,
-    removeNode: () => void,
-    rootTree: V2ApiComponent[],
-    commit: (tree: V2ApiComponent[]) => void,
-    formContainer: HTMLElement,
-): HTMLElement {
+function renderNode(editor: EmbedEditor, node: V2ApiComponent, removeNode: () => void, rootTree: V2ApiComponent[], commit: (tree: V2ApiComponent[]) => void, formContainer: HTMLElement): HTMLElement {
     const kind = getV2KindForComponentType(node.type);
     if (!kind) throw new Error(`Unsupported Components V2 component type "${node.type}".`);
     const def = getV2ComponentDef(kind);
@@ -613,7 +637,7 @@ function renderNode(
     removeBtn.type = 'button';
     removeBtn.className = 'remove-btn';
     removeBtn.textContent = '×';
-    removeBtn.addEventListener('click', () => { removeNode(); commit(rootTree); rerender(formContainer); });
+    removeBtn.addEventListener('click', () => { removeNode(); commit(rootTree); rerender(editor, formContainer); });
     header.append(label, removeBtn);
     wrap.appendChild(header);
 
@@ -641,7 +665,7 @@ function renderNode(
                 uploadInput.addEventListener('change', () => {
                     const selected = uploadInput.files?.[0];
                     if (!selected) return;
-                    const upload = queueImageUpload(selected);
+                    const upload = editor.queueImageUpload(selected);
                     if (!upload) return;
                     const url = `attachment://${upload.name}`;
                     updateField(url);
@@ -668,7 +692,7 @@ function renderNode(
         fileInput.addEventListener('change', () => {
             const file = fileInput.files?.[0];
             if (!file) return;
-            const upload = queueEmbedUpload(file);
+            const upload = editor.queueEmbedUpload(file);
             node.file.url = `attachment://${upload.name}`;
             selectedName.textContent = upload.name;
             commit(rootTree);
@@ -706,7 +730,7 @@ function renderNode(
             imageUpload.addEventListener('change', () => {
                 const selected = imageUpload.files?.[0];
                 if (!selected) return;
-                const upload = queueImageUpload(selected);
+                const upload = editor.queueImageUpload(selected);
                 if (!upload) return;
                 entry.media.url = `attachment://${upload.name}`;
                 mediaUrl.value = entry.media.url;
@@ -715,7 +739,7 @@ function renderNode(
             const remove = row.querySelector<HTMLButtonElement>('[data-v2-remove-media]')!;
             remove.addEventListener('click', () => {
                 node.items.splice(entryIndex, 1);
-                commit(rootTree); rerender(formContainer);
+                commit(rootTree); rerender(editor, formContainer);
             });
             listWrap.appendChild(row);
         });
@@ -727,7 +751,7 @@ function renderNode(
         addEntry.addEventListener('click', () => {
             if (node.type !== ComponentType.MediaGallery) throw new Error('Media list metadata requires a media gallery.');
             node.items.push({ media: { url: '' } });
-            commit(rootTree); rerender(formContainer);
+            commit(rootTree); rerender(editor, formContainer);
         });
         wrap.appendChild(addEntry);
     }
@@ -744,7 +768,7 @@ function renderNode(
                 if (accessory.type !== ComponentType.Thumbnail) throw new Error('Sections only support thumbnail accessories.');
                 node.accessory = accessory;
             } else node.accessory = emptyV2Thumbnail();
-            commit(rootTree); rerender(formContainer);
+            commit(rootTree); rerender(editor, formContainer);
         });
         wrap.appendChild(accessoryType);
         const accWrap = document.createElement('div');
@@ -761,7 +785,7 @@ function renderNode(
         }
         const children = node.components;
         children.forEach((child, i) => {
-            childrenWrap.appendChild(renderNode(child, () => children.splice(i, 1), rootTree, commit, formContainer));
+            childrenWrap.appendChild(renderNode(editor, child, () => children.splice(i, 1), rootTree, commit, formContainer));
         });
         wrap.appendChild(childrenWrap);
 
@@ -781,7 +805,7 @@ function renderNode(
                     if (node.type === ComponentType.Container) node.components.push(asV2ContainerChild(child));
                     else if (node.type === ComponentType.Section && child.type === ComponentType.TextDisplay) node.components.push(child);
                     else throw new Error('This component cannot be placed inside this parent.');
-                    commit(rootTree); rerender(formContainer);
+                    commit(rootTree); rerender(editor, formContainer);
                 });
                 addChildButtons.appendChild(btn);
             });
@@ -791,42 +815,42 @@ function renderNode(
 
     return wrap;
 }
-function renderEmbedForm(container: HTMLElement) {
+function renderEmbedForm(editor: EmbedEditor, container: HTMLElement) {
     const formContainer = container.querySelector('#embedFormFields') as HTMLFormElement;
-    if (!activeEmbedKey || !messageConfigsDraft[activeEmbedKey]) {
-        formContainer.innerHTML = '';
-        return;
-    }
-    if (messageConfigsDraft[activeEmbedKey]!.format === 'v2') {
-        const components = messageConfigsDraft[activeEmbedKey]!.components || [];
+    if (!editor.activeEmbedKey || !editor.messageConfigsDraft[editor.activeEmbedKey]) { formContainer.innerHTML = ''; return; }
+    if (editor.messageConfigsDraft[editor.activeEmbedKey]!.format === 'v2') {
+        const components = editor.messageConfigsDraft[editor.activeEmbedKey]!.components || [];
         if (hasUnsupportedV2Components(components)) {
             showMessage('This V2 message contains unsupported interactive components. They will be omitted if you save it.', 'bg-yellow-500');
         }
         const tree = sanitizeV2Components(components);
-        messageConfigsDraft[activeEmbedKey] = { ...messageConfigsDraft[activeEmbedKey], components: tree, format: 'v2' };
+        editor.messageConfigsDraft[editor.activeEmbedKey] = { ...editor.messageConfigsDraft[editor.activeEmbedKey], components: tree, format: 'v2' };
         formContainer.innerHTML = `
         <div class="flex flex-col gap-2">
             <span class="field-label text-red-400">Channel ID</span>
-            <select class="field" data-embed-field="channelid">${buildEmbedChannelOptionsHtml(messageConfigsDraft[activeEmbedKey]!.channelid || '')}</select>
+            <select class="field" data-embed-field="channelid"></select>
             <p class="text-sm text-yellow-400">Format can't be changed after creation — switching to Standard means deleting this entry and sending a new one.</p>
             <div id="v2TreeRoot" class="space-y-3 mt-2"></div>
             <div id="v2RootAddButtons" class="flex gap-2 flex-wrap"></div>
         </div>
     `;
-        formContainer.querySelector('[data-embed-field="channelid"]')!.addEventListener('change', (e) => {
-            messageConfigsDraft[activeEmbedKey] = { ...messageConfigsDraft[activeEmbedKey], channelid: (e.target as HTMLSelectElement).value.trim(), format: 'v2' };
+        const channelSelect = formContainer.querySelector<HTMLSelectElement>('[data-embed-field="channelid"]');
+        if (!channelSelect) throw new Error('Missing channel selector in V2 embed form.');
+        populateEmbedChannelOptions(channelSelect, editor.messageConfigsDraft[editor.activeEmbedKey]!.channelid || '', editor.guildChannels);
+        channelSelect.addEventListener('change', (e) => {
+            editor.messageConfigsDraft[editor.activeEmbedKey] = { ...editor.messageConfigsDraft[editor.activeEmbedKey], channelid: (e.target as HTMLSelectElement).value.trim(), format: 'v2' };
         });
-        rerender(container);
+        rerender(editor, container);
         return;
     }
-    const activeConfig = messageConfigsDraft[activeEmbedKey]!;
-    messageConfigsDraft[activeEmbedKey] = { ...activeConfig, components: [] };
-    const embed = messageConfigsDraft[activeEmbedKey]!.embeds?.[0] || blankEmbed();
+    const activeConfig = editor.messageConfigsDraft[editor.activeEmbedKey]!;
+    editor.messageConfigsDraft[editor.activeEmbedKey] = { ...activeConfig, components: [] };
+    const embed = editor.messageConfigsDraft[editor.activeEmbedKey]!.embeds?.[0] || blankEmbed();
     formContainer.innerHTML = `
                 <div class="flex flex-col">
                     <div id="optionalFieldButtons" class="flex gap-2 flex-wrap"></div>
                     <span class="field-label text-red-400">Channel</span>
-                    <select class="field" data-embed-field="channelid">${buildEmbedChannelOptionsHtml(messageConfigsDraft[activeEmbedKey]!.channelid || '')}</select>
+                    <select class="field" data-embed-field="channelid"></select>
                     <span class="field-label">Title</span>
                     <input type="text" class="field" data-embed-field="title">
                     <span class="field-label">Description</span>
@@ -836,6 +860,9 @@ function renderEmbedForm(container: HTMLElement) {
                     <div id="optionalFieldGroups" class="space-y-3"></div>
                 </div>
             `;
+    const channelSelect = formContainer.querySelector<HTMLSelectElement>('[data-embed-field="channelid"]');
+    if (!channelSelect) throw new Error('Missing channel selector in embed form.');
+    populateEmbedChannelOptions(channelSelect, editor.messageConfigsDraft[editor.activeEmbedKey]!.channelid || '', editor.guildChannels);
     const buttonsEl = formContainer.querySelector('#optionalFieldButtons') as HTMLElement;
     const groupsEl = formContainer.querySelector('#optionalFieldGroups') as HTMLElement;
     const optionalTemplate = document.getElementById('optionalEmbedFieldGroups');
@@ -863,7 +890,7 @@ function renderEmbedForm(container: HTMLElement) {
         const populated = key === 'fields'
             ? !!embed.fields?.length
             : key === 'reactions'
-                ? !!messageConfigsDraft[activeEmbedKey]!.reactions?.length
+                ? !!editor.messageConfigsDraft[editor.activeEmbedKey]!.reactions?.length
                 : Array.from(group.querySelectorAll<HTMLInputElement>('[data-embed-field]'))
                     .some(input => input.type === 'checkbox' ? input.checked : !!input.value.trim());
         group.classList.toggle('hidden', !populated);
@@ -879,7 +906,7 @@ function renderEmbedForm(container: HTMLElement) {
             });
             group.querySelector('[data-embed-fields-list]')?.replaceChildren();
             group.querySelector('[data-reactions-list]')?.replaceChildren();
-            syncActiveEmbedFromForm(formContainer);
+            syncActiveEmbedFromForm(editor, formContainer);
             drawButtons();
         });
         group.appendChild(removeButton);
@@ -903,23 +930,29 @@ function renderEmbedForm(container: HTMLElement) {
                 showMessage('Discord messages can only track up to 20 distinct reactions.', 'bg-yellow-500');
                 return;
             }
-            const optionsHtml = currentGuildRoles!
-                .map(role => `<option value="${role.id}" style="color:${roleColorHex(role.colors)}" ${role.id === reaction?.roleId ? 'selected' : ''}>@${role.name}</option>`).join('');
-            const row = document.createElement('div');
-            row.classList.add('row', 'gap-2');
-            row.innerHTML = `
-                <input type="text" placeholder="Emoji" value="${reaction?.emoji || ''}" class="field-name" data-reaction-emoji style="max-width:90px">
-                <select class="field" data-reaction-role>
-                    <option value="">-- Select a role --</option>${optionsHtml}
-                </select>
-                <button type="button" class="remove-btn self-start" data-remove-reaction-row>&times;</button>`;
-            row.querySelector('[data-remove-reaction-row]')!.addEventListener('click', () => {
+            const row = cloneTemplateElement('reactionRoleRowTemplate');
+            const emojiInput = row.querySelector<HTMLInputElement>('[data-reaction-emoji]');
+            const roleSelect = row.querySelector<HTMLSelectElement>('[data-reaction-role]');
+            const removeButton = row.querySelector<HTMLButtonElement>('[data-remove-reaction-row]');
+            if (!emojiInput || !roleSelect || !removeButton) {
+                throw new Error('Invalid reaction role row template.');
+            }
+            emojiInput.value = reaction?.emoji || '';
+            editor.guildRoles.forEach(role => {
+                const option = document.createElement('option');
+                option.value = role.id;
+                option.style.color = roleColorHex(role.colors);
+                option.selected = role.id === reaction?.roleId;
+                option.textContent = `@${role.name}`;
+                roleSelect.appendChild(option);
+            });
+            removeButton.addEventListener('click', () => {
                 row.remove();
-                syncActiveEmbedFromForm(formContainer);
+                syncActiveEmbedFromForm(editor, formContainer);
             });
             list.appendChild(row);
         };
-        (messageConfigsDraft[activeEmbedKey]!.reactions || []).forEach(reaction => addReactionRow(reaction));
+        (editor.messageConfigsDraft[editor.activeEmbedKey]!.reactions || []).forEach(reaction => addReactionRow(reaction));
         reactionsGroup.querySelector('[data-add-reaction]')!.addEventListener('click', () => addReactionRow());
     }
 
@@ -928,30 +961,36 @@ function renderEmbedForm(container: HTMLElement) {
         imageInput.addEventListener('change', () => {
             const selected = imageInput.files?.[0];
             if (!selected) return;
-            const upload = queueImageUpload(selected);
+            const upload = editor.queueImageUpload(selected);
             if (!upload) return;
             const urlInput = group.querySelector<HTMLInputElement>('[data-embed-field$=".url"]')!;
             urlInput.value = `attachment://${upload.name}`;
-            syncActiveEmbedFromForm(formContainer);
+            syncActiveEmbedFromForm(editor, formContainer);
         });
     });
 
     function drawButtons() {
-        buttonsEl.innerHTML = optionalGroups
-            .filter(group => group.classList.contains('hidden'))
-            .map(group => `<button type="button" class="add-btn" data-show-optional="${group.dataset.optionalField}">+ ${group.dataset.optionalLabel}</button>`)
-            .join('');
-        buttonsEl.querySelectorAll<HTMLButtonElement>('[data-show-optional]').forEach(button => {
+        buttonsEl.replaceChildren();
+        optionalGroups.filter(group => group.classList.contains('hidden')).forEach(group => {
+            const key = group.dataset.optionalField;
+            const label = group.dataset.optionalLabel;
+            if (!key || !label) throw new Error('Optional embed field markup is missing its label or key.');
+            const button = cloneTemplateElement('addOptionalEmbedFieldButtonTemplate');
+            if (!(button instanceof HTMLButtonElement)) {
+                throw new Error('Optional embed field button template must contain a button.');
+            }
+            button.dataset.showOptional = key;
+            button.textContent = `+ ${label}`;
             button.addEventListener('click', () => {
-                const key = button.dataset.showOptional;
-                optionalGroups.find(group => group.dataset.optionalField === key)?.classList.remove('hidden');
+                group.classList.remove('hidden');
                 drawButtons();
             });
+            buttonsEl.appendChild(button);
         });
     }
     drawButtons();
-    formContainer.addEventListener('input', () => syncActiveEmbedFromForm(formContainer));
-    formContainer.addEventListener('change', () => syncActiveEmbedFromForm(formContainer));
+    formContainer.addEventListener('input', () => syncActiveEmbedFromForm(editor, formContainer));
+    formContainer.addEventListener('change', () => syncActiveEmbedFromForm(editor, formContainer));
 }
 function getMessageReasonsWeightsValues(container: HTMLElement) {
     const result: Record<string, ReasonWeight> = {};
@@ -1063,7 +1102,14 @@ function getSectionValues(container: HTMLElement, type: SectionType) {
     });
     return values;
 }
-function createChannelInput(container: HTMLElement, name = '', value: string | string[] = '', type: SectionType) {
+function createChannelInput(
+    container: HTMLElement,
+    name: string,
+    value: string | string[],
+    type: SectionType,
+    guildRoles: APIRole[],
+    guildChannels: GuildChannel[],
+) {
     const row = cloneTemplateElement(type === 'reaction' ? 'reactionChannelInputTemplate' : type === 'public' ? 'publicChannelInputTemplate' : 'channelInputTemplate');
     const nameInput = row.querySelector<HTMLInputElement>('[data-channel-name]');
     const valueControl = row.querySelector<HTMLInputElement | HTMLSelectElement>('[data-channel-id]');
@@ -1079,7 +1125,7 @@ function createChannelInput(container: HTMLElement, name = '', value: string | s
     if (valueControl instanceof HTMLSelectElement) {
         if (type === 'reaction') {
             const selectedIds = Array.isArray(value) ? value : (value ? value.split(',').map(v => v.trim()) : []);
-            currentGuildRoles.forEach(role => {
+            guildRoles.forEach(role => {
                 const option = document.createElement('option');
                 option.value = role.id;
                 option.style.color = roleColorHex(role.colors);
@@ -1088,7 +1134,7 @@ function createChannelInput(container: HTMLElement, name = '', value: string | s
                 valueControl.appendChild(option);
             });
         } else {
-            valueControl.innerHTML = buildChannelOptionsHtml(scalarValue);
+            populateChannelOptions(valueControl, scalarValue, guildChannels);
         }
     } else {
         valueControl.placeholder = type === 'response' ? 'Response text' : 'Channel ID';
@@ -1126,19 +1172,19 @@ function createReasonWeightInput(container: HTMLElement, ruleOptions: AutomodRul
     container.appendChild(row);
 }
 // General Channels is a flat array of channel IDs in Mongo (no key:value pairs).
-function createArrayChannelInput(value = '') {
+function createArrayChannelInput(value: string, guildChannels: GuildChannel[]) {
     const row = cloneTemplateElement('generalChannelInputTemplate');
     const select = row.querySelector<HTMLSelectElement>('[data-array-value="channel"]');
     const removeButton = row.querySelector<HTMLButtonElement>('.remove-btn');
     if (!select || !removeButton) throw new Error('Invalid general channel input template.');
-    select.innerHTML = buildChannelOptionsHtml(value);
+    populateChannelOptions(select, value, guildChannels);
     removeButton.addEventListener('click', () => row.remove());
     return row;
 }
-function renderArraySection(container: HTMLElement, items: string[]) {
+function renderArraySection(container: HTMLElement, items: string[], guildChannels: GuildChannel[]) {
     container.replaceChildren();
     (items || []).forEach((value: string) => {
-        container.appendChild(createArrayChannelInput(value));
+        container.appendChild(createArrayChannelInput(value, guildChannels));
     });
 }
 function getArraySectionValues(container: HTMLElement) {
@@ -1236,10 +1282,10 @@ function createGuildAvatar(guild: GuildGridSummary | undefined) {
     return avatar;
 }
 
-function renderGuildGrid() {
-    const { guildSelect, guildSelectGrid } = elements;
+function renderGuildGrid(controller: ConfiguratorController) {
+    const { guildSelect, guildSelectGrid } = controller.ui;
     guildSelectGrid.replaceChildren();
-    if (guildSummaries.length === 0) {
+    if (controller.guildSummaries.length === 0) {
         const emptyMessage = document.createElement('div');
         emptyMessage.className = 'col-span-full py-2 text-center text-gray-400';
         emptyMessage.textContent = 'No staff guilds available';
@@ -1247,7 +1293,7 @@ function renderGuildGrid() {
         return;
     }
 
-    guildSummaries.sort((a, b) => getGuildRoleOrder(a.role) - getGuildRoleOrder(b.role)).forEach(guild => {
+    controller.guildSummaries.sort((a, b) => getGuildRoleOrder(a.role) - getGuildRoleOrder(b.role)).forEach(guild => {
         const inviteOnly = !guild.hasConfig;
         const card = cloneTemplateElement(inviteOnly ? 'inviteGuildCardTemplate' : 'guildSelectCardTemplate');
         const avatarSlot = card.querySelector<HTMLElement>('[data-guild-card-avatar]');
@@ -1271,7 +1317,7 @@ function renderGuildGrid() {
             card.classList.toggle('bg-gray-700', guild.guildId === guildSelect.value);
             card.addEventListener('click', () => {
                 guildSelect.value = guild.guildId;
-                renderGuildGrid();
+                controller.renderGuildGrid();
                 guildSelectGrid.querySelector<HTMLButtonElement>(`[data-guild-id="${CSS.escape(guild.guildId)}"]`)?.focus();
                 guildSelect.dispatchEvent(new Event('change', { bubbles: true }));
             });
@@ -1280,9 +1326,9 @@ function renderGuildGrid() {
     });
 }
 
-async function refreshGuildSelect() {
-    const { guildSelect, guildSelectGrid, deleteConfigBtn, loginBtn, connectTwitchBtn, authStatus, logoutBtn } = elements;
-    renderGuildGrid();
+async function refreshGuildSelect(controller: ConfiguratorController) {
+    const { guildSelect, guildSelectGrid, deleteConfigBtn, loginBtn, connectTwitchBtn, authStatus, logoutBtn } = controller.ui;
+    controller.renderGuildGrid();
     if (new URLSearchParams(location.search).get('twitch') === 'connected') {
         showMessage('Twitch module connected.', 'bg-green-500');
         history.replaceState({}, document.title, location.pathname);
@@ -1308,74 +1354,76 @@ async function refreshGuildSelect() {
         return;
     }
     try {
-        guildSummaries = res.guilds ?? [];
-        if (guildSummaries.length === 0) {
-            renderGuildGrid();
-            await loadSelectedGuild(null);
+        controller.guildSummaries = res.guilds ?? [];
+        if (controller.guildSummaries.length === 0) {
+            controller.renderGuildGrid();
+            await controller.loadSelectedGuild(null);
             return;
         }
-        guildSummaries.sort((a, b) => getGuildRoleOrder(a.role) - getGuildRoleOrder(b.role)).filter(guild => guild.hasConfig && guild.role !== 'invite').forEach(guild => {
+        controller.guildSummaries.sort((a, b) => getGuildRoleOrder(a.role) - getGuildRoleOrder(b.role)).filter(guild => guild.hasConfig && guild.role !== 'invite').forEach(guild => {
             const option = document.createElement('option');
             option.value = guild.guildId;
             option.textContent = `${guild.name ?? 'Unknown guild'} (${guild.role})`;
             guildSelect.appendChild(option);
         })
-        const selectedGuild = guildSummaries.find(entry => entry.guildId === guildSelect.value);
+        const selectedGuild = controller.guildSummaries.find(entry => entry.guildId === guildSelect.value);
         guildSelect.value = selectedGuild?.hasConfig && selectedGuild.role !== 'invite' ? guildSelect.value : '';
-        renderGuildGrid();
+        controller.renderGuildGrid();
     } catch (error) {
         showMessage(`Could not reach the config API: ${errMsg(error)}`, 'bg-red-500');
         return;
     }
-    await loadSelectedGuild(guildSelect.value || null);
+    await controller.loadSelectedGuild(guildSelect.value || null);
 }
-function setGuildRoles(roles: APIRole[]) {
-    rolePickers.admin.setRoles(roles);
-    rolePickers.mod.setRoles(roles);
-    rolePickers.jr.setRoles(roles);
+function setGuildRoles(controller: ConfiguratorController, roles: APIRole[]) {
+    controller.rolePickers.admin.setRoles(roles);
+    controller.rolePickers.mod.setRoles(roles);
+    controller.rolePickers.jr.setRoles(roles);
 }
-async function loadSelectedGuild(guildId: string | null = null) {
-    const { deleteConfigBtn, saveConfigBtn, buttonColumnText, channelsContainer, adminRoleInput, modRoleInput, jrRoleInput, connectTwitchBtn } = elements;
+async function loadSelectedGuild(controller: ConfiguratorController, guildId: string | null = null) {
+    const { deleteConfigBtn, saveConfigBtn, buttonColumnText, channelsContainer, adminRoleInput, modRoleInput, jrRoleInput, connectTwitchBtn } = controller.ui;
     setTwitchSettingsAvailability(false);
     if (!guildId) {
         deleteConfigBtn.classList.add('hidden');
         saveConfigBtn.classList.add('hidden');
         connectTwitchBtn.classList.add('hidden');
-        currentGuildChannels = [];
-        currentGuildRoles = [];
-        currentAutomodRules = [];
+        controller.currentGuildChannels = [];
+        controller.currentGuildRoles = [];
+        controller.currentAutomodRules = [];
         buttonColumnText.textContent = 'Please select a guild or invite the bot';
         channelsContainer.classList.add('hidden')
         return;
     }
 
-    const guildconfig = guildSummaries.find(entry => entry.guildId == guildId);
+    const guildconfig = controller.guildSummaries.find(entry => entry.guildId == guildId);
     if (!guildconfig || !guildconfig.hasConfig || guildconfig.role === 'invite') {
         showMessage(`Guild ${guildId} is no longer available. Refresh and try again.`, 'bg-red-500');
         return;
     }
+    const isOwner = guildconfig.role === 'owner';
+    setTwitchSettingsAvailability(false, isOwner);
     deleteConfigBtn.classList.remove('hidden');
     saveConfigBtn.classList.remove('hidden');
-    connectTwitchBtn.classList.toggle('hidden', guildconfig.role !== 'owner');
+    connectTwitchBtn.classList.toggle('hidden', !isOwner);
     channelsContainer.classList.remove('hidden')
     buttonColumnText.textContent = '';
     try {
         const res = await fetch(`/api/${encodeURIComponent(guildId)}`, { method: 'GET', credentials: 'include', cache: 'no-store' });
         if (!res.ok) throw new Error(`Failed to load guild ${guildId} (${res.status})`);
         const doc: GuildConfigDoc = await res.json();
-        setTwitchSettingsAvailability(doc.twitchConnected === true);
-        currentAutomodRules = doc.rules
-        currentGuildChannels = doc.guildChannels || [];
-        staffRoles = doc.staffRoles
-        currentGuildRoles = doc.guildRoles!
-        rolePickers.verified.setRoles((doc.guildRoles ?? []).filter(role => !role.managed && role.id !== guildId));
+        setTwitchSettingsAvailability(doc.twitchConnected === true, isOwner);
+        controller.currentAutomodRules = doc.rules
+        controller.currentGuildChannels = doc.guildChannels || [];
+        controller.staffRoles = doc.staffRoles
+        controller.currentGuildRoles = doc.guildRoles!
+        controller.rolePickers.verified.setRoles((doc.guildRoles ?? []).filter(role => !role.managed && role.id !== guildId));
         const canEdit = doc._viewerRole === 'admin' || doc._viewerRole === 'owner';
         setDisabledState(saveConfigBtn, !canEdit);
         saveConfigBtn.title = canEdit ? '' : 'Admin role required';
         setDisabledState(deleteConfigBtn, !canEdit);
         deleteConfigBtn.title = canEdit ? '' : 'Admin role required';
-        setGuildRoles(staffRoles)
-        renderConfig(doc);
+        setGuildRoles(controller, controller.staffRoles)
+        renderConfig(controller, doc);
         adminRoleInput.value = doc.staffroles![0] ?? '';
         modRoleInput.value = doc.staffroles![1] ?? '';
         jrRoleInput.value = doc.staffroles![2] ?? '';
@@ -1386,11 +1434,12 @@ async function loadSelectedGuild(guildId: string | null = null) {
 }
 // --- Config rendering ------------------------------------------------------
 
-function renderConfig(config: GuildConfigDoc) {
-    renderSection(elements.modChannelsSection, config.modChannels || {}, 'mod');
-    renderSection(elements.publicChannelsSection, config.publicChannels || {}, 'public');
-    renderSection(elements.reactionsSection, config.reactions || {}, 'reaction');
-    renderSection(elements.Responses, config.responses || {}, 'response');
+function renderConfig(controller: ConfiguratorController, config: GuildConfigDoc) {
+    const { ui } = controller;
+    renderSection(ui.modChannelsSection, config.modChannels || {}, 'mod', controller.currentGuildRoles, controller.currentGuildChannels);
+    renderSection(ui.publicChannelsSection, config.publicChannels || {}, 'public', controller.currentGuildRoles, controller.currentGuildChannels);
+    renderSection(ui.reactionsSection, config.reactions || {}, 'reaction', controller.currentGuildRoles, controller.currentGuildChannels);
+    renderSection(ui.Responses, config.responses || {}, 'response', controller.currentGuildRoles, controller.currentGuildChannels);
     // Twitch AutoMod settings migrate from the previous shared values on first save.
     const { messagereasonsandweights = {}, automodreasonsandweights, ...automodThresholds } = config.automodsettings ?? ({} as AutomodSettings);
     const twitchSettings = config.twitchAutomodSettings ?? {};
@@ -1399,41 +1448,47 @@ function renderConfig(config: GuildConfigDoc) {
         spamthreshold: twitchSettings.spamthreshold ?? 4,
         capsthreshold: twitchSettings.capsthreshold ?? 0.7,
     };
-    renderSection(elements.automodSection, {
+    renderSection(ui.automodSection, {
         Duplicatespamthreshold: 3,
         spamthreshold: 4,
         capsthreshold: 0.7,
         mediathreshold: 1,
         messagethreshold: 10,
         ...automodThresholds,
-    }, 'automod');
-    renderSection(elements.twitchAutomodSection, twitchThresholds, 'automod');
+    }, 'automod', controller.currentGuildRoles, controller.currentGuildChannels);
+    renderSection(ui.twitchAutomodSection, twitchThresholds, 'automod', controller.currentGuildRoles, controller.currentGuildChannels);
     const discordStages = config.Stages?.length ? config.Stages : [{ label: 'Warning', minutes: 0 }];
-    elements.automodStagesSection.innerHTML = '';
-    discordStages.forEach(stage => createAutomodStageInput(elements.automodStagesSection, stage));
+    ui.automodStagesSection.innerHTML = '';
+    discordStages.forEach(stage => createAutomodStageInput(ui.automodStagesSection, stage));
     const twitchStages = twitchSettings.stages?.length ? twitchSettings.stages : [{ label: 'Warning', minutes: 0 }];
-    elements.twitchAutomodStagesSection.innerHTML = '';
-    twitchStages.forEach(stage => createAutomodStageInput(elements.twitchAutomodStagesSection, stage));
-    renderXpCurveSection(elements.xpSection, config);
+    ui.twitchAutomodStagesSection.innerHTML = '';
+    twitchStages.forEach(stage => createAutomodStageInput(ui.twitchAutomodStagesSection, stage));
+    renderXpCurveSection(ui.xpSection, config);
     const twitchMessageReasons = Object.fromEntries(
         Object.entries(twitchSettings.messagereasonsandweights ?? {}),
     );
     renderMessageReasonsWeightsSection(
-        elements.messageReasonsWeightsSection,
-        elements.addMessageReasonButtons,
+        ui.messageReasonsWeightsSection,
+        ui.addMessageReasonButtons,
         messagereasonsandweights,
     );
     renderMessageReasonsWeightsSection(
-        elements.twitchMessageReasonsWeightsSection,
-        elements.twitchAddMessageReasonButtons,
+        ui.twitchMessageReasonsWeightsSection,
+        ui.twitchAddMessageReasonButtons,
         twitchMessageReasons,
         true,
     );
-    renderReasonsAndWeightsSection(elements.reasonsWeightsSection, automodreasonsandweights, currentAutomodRules);
-    renderArraySection(elements.GeneralChannelsSection, config.generalchannels || []);
-    renderEmbedSection(elements.EmbedSection, config.messageConfigs || {});
+    renderReasonsAndWeightsSection(ui.reasonsWeightsSection, automodreasonsandweights, controller.currentAutomodRules);
+    renderArraySection(ui.GeneralChannelsSection, config.generalchannels || [], controller.currentGuildChannels);
+    controller.embedEditor.render(ui.EmbedSection, config.messageConfigs || {});
 }
-function renderSection(container: HTMLElement, data: Record<string, unknown>, type: SectionType) {
+function renderSection(
+    container: HTMLElement,
+    data: Record<string, unknown>,
+    type: SectionType,
+    guildRoles: APIRole[],
+    guildChannels: GuildChannel[],
+) {
     container.innerHTML = '';
     const logChannelLabels = document.getElementById('logChannelLabels');
     const automodThresholdFields = document.getElementById('automodThresholdFields');
@@ -1441,18 +1496,19 @@ function renderSection(container: HTMLElement, data: Record<string, unknown>, ty
         if (!Object.hasOwnProperty.call(data, key)) continue;
 
         if (type === 'mod') {
-            const div = document.createElement('div');
-            div.classList.add('row', 'relative');
+            const row = cloneTemplateElement('logChannelInputTemplate');
+            const nameElement = row.querySelector<HTMLElement>('[data-channel-name]');
+            const channelSelect = row.querySelector<HTMLSelectElement>('[data-channel-id]');
+            if (!nameElement || !channelSelect) throw new Error('Invalid log channel row template.');
             const label = logChannelLabels instanceof HTMLTemplateElement
                 ? Array.from(logChannelLabels.content.querySelectorAll<HTMLElement>('[data-log-channel-key]'))
                     .find(item => item.dataset.logChannelKey === key)?.textContent?.trim() || key
                 : key;
-            div.innerHTML = `
-                    <span class="field-label" data-channel-name="${key}">${label}</span>
-                    <select class="field" data-channel-id="${key}">${buildChannelOptionsHtml(data[key] as string)}</select>
-                `;
-            div.querySelector('span')!.dataset.channelName = key;
-            container.appendChild(div);
+            nameElement.textContent = label;
+            nameElement.dataset.channelName = key;
+            channelSelect.dataset.channelId = key;
+            populateChannelOptions(channelSelect, String(data[key] ?? ''), guildChannels);
+            container.appendChild(row);
         } else if (type === 'automod') {
             const thresholdDefinition = automodThresholdFields instanceof HTMLTemplateElement
                 ? Array.from(automodThresholdFields.content.querySelectorAll<HTMLElement>('[data-automod-key]'))
@@ -1468,16 +1524,17 @@ function renderSection(container: HTMLElement, data: Record<string, unknown>, ty
                 valueElement.value = String(data[key] ?? '');
                 container.appendChild(row);
             } else {
-                const div = document.createElement('div');
-                div.classList.add('row', 'relative');
-                div.innerHTML = `
-                    <span class="field-label" data-automod-name="${key}">${key}</span>
-                    <input type="text" value="${data[key] ?? ''}" class="field" data-automod-value>
-                `;
-                container.appendChild(div);
+                const row = cloneTemplateElement('automodFallbackFieldTemplate');
+                const nameElement = row.querySelector<HTMLElement>('[data-automod-name]');
+                const valueElement = row.querySelector<HTMLInputElement>('[data-automod-value]');
+                if (!nameElement || !valueElement) throw new Error('Invalid AutoMod fallback field template.');
+                nameElement.textContent = key;
+                nameElement.dataset.automodName = key;
+                valueElement.value = String(data[key] ?? '');
+                container.appendChild(row);
             }
         } else {
-            createChannelInput(container, key, data[key] as string | string[], type);
+            createChannelInput(container, key, data[key] as string | string[], type, guildRoles, guildChannels);
         }
     }
 }
@@ -1531,27 +1588,30 @@ function renderMessageReasonsWeightsSection(
     }
 
     function drawButtons() {
-        buttonsContainer.innerHTML = categories
-            .filter(c => !active.has(c.key))
-            .map(c => `<button type="button" class="add-btn" data-add-message-reason="${c.key}">+ ${c.label}</button>`)
-            .join('');
-        buttonsContainer.querySelectorAll<HTMLElement>('[data-add-message-reason]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const key = btn.dataset.addMessageReason!;
+        buttonsContainer.replaceChildren();
+        categories.filter(category => !active.has(category.key)).forEach(category => {
+            const button = cloneTemplateElement('addMessageReasonButtonTemplate');
+            if (!(button instanceof HTMLButtonElement)) {
+                throw new Error('Message reason button template must contain a button.');
+            }
+            button.dataset.addMessageReason = category.key;
+            button.textContent = `+ ${category.label}`;
+            button.addEventListener('click', () => {
+                const key = button.dataset.addMessageReason;
+                if (!key) throw new Error('Message reason button is missing its category key.');
                 active.add(key);
                 addRow(key);
                 drawButtons();
             });
+            buttonsContainer.appendChild(button);
         });
     }
 
     categories.forEach(c => { if (active.has(c.key)) addRow(c.key, data[c.key]?.reason || '', data[c.key]?.weight ?? 1); });
     drawButtons();
 }
-function renderEmbedSection(container: HTMLElement, messageConfigs: Record<string, MessageConfig>) {
-    messageConfigsDraft = structuredClone(messageConfigs || {});
-    const keys = Object.keys(messageConfigsDraft);
-    activeEmbedKey = keys.includes(activeEmbedKey) ? activeEmbedKey : (keys[0] || '');
+function renderEmbedSection(editor: EmbedEditor, container: HTMLElement) {
+    const keys = Object.keys(editor.messageConfigsDraft);
 
     const sectionTemplate = el('embedSectionTemplate');
     if (!(sectionTemplate instanceof HTMLTemplateElement)) throw new Error('Missing embed section template.');
@@ -1565,7 +1625,7 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
     const pushBtn = container.querySelector('#pushEmbedBtn')as HTMLButtonElement;
     const pushHint = container.querySelector('#pushEmbedHint')!;
     const hasEmbeds = keys.length > 0;
-    const isV1 = !!activeEmbedKey && messageConfigsDraft[activeEmbedKey]?.format !== 'v2';
+    const isV1 = !!editor.activeEmbedKey && editor.messageConfigsDraft[editor.activeEmbedKey]?.format !== 'v2';
     v1info.classList.toggle('hidden', !isV1);
     setDisabledState(select, !hasEmbeds);
     select.classList.toggle('hidden', !hasEmbeds);
@@ -1582,7 +1642,7 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
             const option = document.createElement('option');
             option.value = key;
             option.textContent = key;
-            option.selected = key === activeEmbedKey;
+            option.selected = key === editor.activeEmbedKey;
             select.appendChild(option);
         });
     } else {
@@ -1593,22 +1653,22 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
     }
 
     select.addEventListener('change', () => {
-        activeEmbedKey = select.value;
-        renderEmbedForm(container);
+        editor.activeEmbedKey = select.value;
+        renderEmbedForm(editor, container);
     });
     saveEmbedBtn.addEventListener('click', async () => {
-        if (!activeEmbedKey) return;
+        if (!editor.activeEmbedKey) return;
         setDisabledState(saveEmbedBtn, true);
         try {
             const res = await fetch('/api/embed', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ guildId: elements.guildSelect.value, embedName: activeEmbedKey, config: messageConfigsDraft[activeEmbedKey] }),
+                body: JSON.stringify({ guildId: editor.ui.guildSelect.value, embedName: editor.activeEmbedKey, config: editor.messageConfigsDraft[editor.activeEmbedKey] }),
             });
             const result = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(result.error || `Failed to save embed (${res.status})`);
-            showMessage(`Saved embed "${activeEmbedKey}" to database.`, 'bg-green-500');
+            showMessage(`Saved embed "${editor.activeEmbedKey}" to database.`, 'bg-green-500');
         } catch (error) {
             showMessage(`Save failed: ${errMsg(error)}`, 'bg-red-500');
         } finally {
@@ -1616,8 +1676,8 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
         }
     });
     pushBtn.addEventListener('click', async () => {
-        if (!activeEmbedKey) return;
-        const config = messageConfigsDraft[activeEmbedKey];
+        if (!editor.activeEmbedKey) return;
+        const config = editor.messageConfigsDraft[editor.activeEmbedKey];
         if (!config?.channelid) { showMessage('Set a Channel before pushing.', 'bg-yellow-500'); return; }
 
         const componentError = config.format === 'v2' ? validateV2Components(config.components || []) : null;
@@ -1625,7 +1685,7 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
         const fileNames = collectAttachmentNames(config);
         if (fileNames.length > 10) { showMessage('Discord messages can include at most 10 uploaded files.', 'bg-yellow-500'); return; }
         if (!config.messageId) {
-            const missingUpload = fileNames.find(name => !v2FileUploads.has(`${activeEmbedKey}\0${name}`));
+            const missingUpload = fileNames.find(name => !editor.v2FileUploads.has(`${editor.activeEmbedKey}\0${name}`));
             if (missingUpload) { showMessage(`Select the file for "${missingUpload}" before creating this message.`, 'bg-yellow-500'); return; }
         }
         const hasContent = config.format === 'v2'
@@ -1640,12 +1700,12 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
         pushHint.classList.remove('hidden');
         try {
             const formData = new FormData();
-            formData.append('guildId', elements.guildSelect.value);
-            formData.append('embedName', activeEmbedKey);
+            formData.append('guildId', editor.ui.guildSelect.value);
+            formData.append('embedName', editor.activeEmbedKey);
             formData.append('config', JSON.stringify(config));
             const sentFiles: string[] = [];
             fileNames.forEach(name => {
-                const file = v2FileUploads.get(`${activeEmbedKey}\0${name}`);
+                const file = editor.v2FileUploads.get(`${editor.activeEmbedKey}\0${name}`);
                 if (file) { formData.append('files', file, file.name); sentFiles.push(name); }
             });
             const res = await fetch(`/api/embed`, { method: 'POST', credentials: 'include', body: formData, });
@@ -1659,8 +1719,8 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
             if (!res.ok) throw new Error(result.error || `Failed to push embed (${res.status})`);
             if (!result.messageId) throw new Error(result.error || 'Push API did not return a Discord message ID.');
             config.messageId = result.messageId;
-            messageConfigsDraft[activeEmbedKey] = config;
-            sentFiles.forEach(name => v2FileUploads.delete(`${activeEmbedKey}\0${name}`));
+            editor.messageConfigsDraft[editor.activeEmbedKey] = config;
+            sentFiles.forEach(name => editor.v2FileUploads.delete(`${editor.activeEmbedKey}\0${name}`));
             showMessage('Updated Discord message.', 'bg-green-500');
         } catch (error: any) {
             showMessage(`Push failed: ${error.message}`, 'bg-red-500');
@@ -1691,23 +1751,23 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
         // Second click (or Enter): actually create the embed.
         const name = nameInput.value.trim();
         if (!name) { showMessage('Enter a key name for the new embed.', 'bg-yellow-500'); return; }
-        if (messageConfigsDraft[name]) { showMessage(`"${name}" already exists.`, 'bg-yellow-500'); return; }
+        if (editor.messageConfigsDraft[name]) { showMessage(`"${name}" already exists.`, 'bg-yellow-500'); return; }
 
         const format = container.querySelector<HTMLSelectElement>('#newEmbedFormatSelect');
         if (!format) throw new Error('New embed format selector is missing.');
-        messageConfigsDraft[name] = format.value === 'v2'
+        editor.messageConfigsDraft[name] = format.value === 'v2'
             ? { channelid: '', format: 'v2', components: [] }
             : { channelid: '', format: 'v1', embeds: [blankEmbed()] };
-        activeEmbedKey = name;
-        renderEmbedSection(container, messageConfigsDraft);
+        editor.activeEmbedKey = name;
+        editor.render(container, editor.messageConfigsDraft);
     });
 
     deleteBtn.addEventListener('click', async () => {
-        if (!activeEmbedKey) return;
-        const key = activeEmbedKey;
+        if (!editor.activeEmbedKey) return;
+        const key = editor.activeEmbedKey;
         setDisabledState(deleteBtn, true);
         try {
-            const res = await fetch(`/api/embed/${encodeURIComponent(elements.guildSelect.value ?? '')}/${encodeURIComponent(activeEmbedKey)}`, {
+            const res = await fetch(`/api/embed/${encodeURIComponent(editor.ui.guildSelect.value ?? '')}/${encodeURIComponent(editor.activeEmbedKey)}`, {
                 method: 'DELETE',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
@@ -1716,9 +1776,9 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
                 const body = await res.json().catch(() => ({}));
                 throw new Error(body.error || `Failed to delete embed "${key}" (${res.status})`);
             }
-            delete messageConfigsDraft[key];
-            activeEmbedKey = '';
-            renderEmbedSection(container, messageConfigsDraft);
+            delete editor.messageConfigsDraft[key];
+            editor.activeEmbedKey = '';
+            editor.render(container, editor.messageConfigsDraft);
             showMessage('Embed deleted.', 'bg-green-500');
         } catch (error) {
             showMessage(`Delete failed: ${errMsg(error)}`, 'bg-red-500');
@@ -1727,7 +1787,7 @@ function renderEmbedSection(container: HTMLElement, messageConfigs: Record<strin
         }
     });
 
-    renderEmbedForm(container);
+    renderEmbedForm(editor, container);
 
 
 }
@@ -1774,105 +1834,198 @@ function initSubtabs() {
         });
     });
 }
-// --- Wiring --------------------------------------------------------------------
-elements.guildSelect!.addEventListener('change', async () => { await loadSelectedGuild(elements.guildSelect.value || null); });
-elements.loginBtn!.addEventListener('click', () => { window.location.href = `/api/auth/discord/login`; });
-elements.connectTwitchBtn!.addEventListener('click', async () => {
-    if (elements.connectTwitchBtn.dataset.connected !== 'true') {
-        const guildId = elements.guildSelect.value;
-        if (!guildId) return;
-        const params = new URLSearchParams({ guildId });
-        window.location.href = `/api/auth/twitch/login?${params}`;
-        return;
-    }
-    elements.connectTwitchBtn.disabled = true;
-    try {
-        const response = await fetch(`/api/auth/twitch?guildId=${encodeURIComponent(elements.guildSelect.value)}`, { method: 'DELETE', credentials: 'include' });
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || 'Could not unlink Twitch');
-        setTwitchSettingsAvailability(false);
-        showMessage('Twitch account unlinked.', 'bg-green-500');
-    } catch (error) {
-        showMessage(`Twitch unlink failed: ${errMsg(error)}`, 'bg-red-500');
-    } finally {
-        elements.connectTwitchBtn.disabled = false;
-    }
-});
-elements.logoutBtn!.addEventListener('click', async () => {
-    await fetch(`/api/auth/logout`, { method: 'POST', credentials: 'include' });
-    const { loginBtn, logoutBtn, authStatus, saveConfigBtn, channelsContainer } = elements;
-    setDiscordUserAvatar();
-    loginBtn.classList.remove('hidden');
-    logoutBtn.classList.add('hidden');
-    saveConfigBtn.classList.add('hidden');
-    channelsContainer.classList.add('hidden')
-    authStatus.textContent = 'Not logged in';
-    elements.guildSelect!.value = '';
-    await refreshGuildSelect();
-});
-elements.addPublicChannelBtn.addEventListener('click', () => createChannelInput(elements.publicChannelsSection, '', '', 'public'));
-elements.addMediaBtn.addEventListener('click', () => {
-    elements.GeneralChannelsSection.appendChild(createArrayChannelInput());
-});
-elements.addReactionBtn.addEventListener('click', () => createChannelInput(elements.reactionsSection, '', '', 'reaction'));
-elements.addStringBtn.addEventListener('click', () => createChannelInput(elements.Responses, '', '', 'response'));
-elements.addReasonWeightBtn.addEventListener('click', () => createReasonWeightInput(elements.reasonsWeightsSection, currentAutomodRules, '', '', 1));
-elements.addAutomodStageBtn.addEventListener('click', () => createAutomodStageInput(elements.automodStagesSection, { label: '', minutes: 0 }));
-elements.addTwitchAutomodStageBtn.addEventListener('click', () => createAutomodStageInput(elements.twitchAutomodStagesSection, { label: '', minutes: 0 }));
-elements.saveConfigBtn.addEventListener('click', async () => {
-    const includeTwitchSettings = elements.connectTwitchBtn.dataset.connected === 'true';
-    const invalidAutomodInput = [
-        ...elements.automodSection.querySelectorAll<HTMLInputElement>('[data-automod-value]'),
-        ...(includeTwitchSettings
-            ? [...elements.twitchAutomodSection.querySelectorAll<HTMLInputElement>('[data-automod-value]')]
-            : []),
-    ].find(input => input.type === 'number' && (!input.value.trim() || !input.checkValidity()));
-    if (invalidAutomodInput) {
-        invalidAutomodInput.reportValidity();
-        showMessage('AutoMod thresholds must be valid numbers within their allowed ranges.', 'bg-red-500');
-        return;
-    }
-    if (!elements.adminRoleInput!.value.trim() || !elements.modRoleInput!.value.trim()) {
-        showMessage('Admin and Mod Role IDs are both required (Staff Roles tab).', 'bg-red-500');
-        return;
-    }
-    if (!hasValidAutomodStages(elements.automodStagesSection)
-        || (includeTwitchSettings && !hasValidAutomodStages(elements.twitchAutomodStagesSection))) {
-        showMessage('Add at least one stage, and give each stage a label and a whole-number mute duration of 0 or more.', 'bg-red-500');
-        return;
-    }
-    if (!hasValidXpCurve(elements.xpSection)) {
-        showMessage('XP curve values must be valid numbers; base multiplier and exponent must be nonnegative, and rounding divisor must be greater than 0.', 'bg-red-500');
-        return;
-    }
-    const config = getFormValues(includeTwitchSettings);
-    try {
-        const res = await fetch(`/api/${encodeURIComponent(elements.guildSelect.value)}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify(config),
+
+function initSettingsTabs() {
+    document.querySelectorAll<HTMLElement>('.settings-tab-group').forEach(group => {
+        const tabs = Array.from(group.querySelectorAll<HTMLButtonElement>('[data-settings-target]'));
+        const panels = Array.from(group.querySelectorAll<HTMLElement>('.settings-tab-content'));
+
+        const activateTab = (tab: HTMLButtonElement, focus = false) => {
+            const targetId = tab.dataset.settingsTarget;
+            if (!targetId) throw new Error('Settings tab is missing its target.');
+            const panel = document.getElementById(targetId);
+            if (!(panel instanceof HTMLElement) || !group.contains(panel)) {
+                throw new Error(`Settings tab target "${targetId}" was not found in its tab group.`);
+            }
+
+            tabs.forEach(item => {
+                const isActive = item === tab;
+                item.classList.toggle('settings-tab-btn-active', isActive);
+                item.setAttribute('aria-selected', String(isActive));
+                item.tabIndex = isActive ? 0 : -1;
+            });
+            panels.forEach(item => item.classList.toggle('hidden', item !== panel));
+            if (focus) tab.focus();
+        };
+
+        tabs.forEach((tab, index) => {
+            tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1;
+            tab.addEventListener('click', () => activateTab(tab));
+            tab.addEventListener('keydown', event => {
+                let nextIndex: number | undefined;
+                if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
+                if (event.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length;
+                if (event.key === 'Home') nextIndex = 0;
+                if (event.key === 'End') nextIndex = tabs.length - 1;
+                if (nextIndex === undefined) return;
+                event.preventDefault();
+                activateTab(tabs[nextIndex]!, true);
+            });
         });
-        if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Failed to save guild ${elements.guildSelect.value} (${res.status})`);
-        }
-        showMessage('Saved to database!', 'bg-green-500');
+    });
+}
+class ConfiguratorController {
+    currentAutomodRules: AutomodRule[] = [];
+    currentGuildRoles: APIRole[] = [];
+    currentGuildChannels: GuildChannel[] = [];
+    staffRoles: APIRole[] = [];
+    guildSummaries: GuildGridSummary[] = [];
+    readonly rolePickers: {
+        admin: ReturnType<typeof makeRolePicker>;
+        mod: ReturnType<typeof makeRolePicker>;
+        jr: ReturnType<typeof makeRolePicker>;
+        verified: ReturnType<typeof makeRolePicker>;
+    };
+    readonly embedEditor: EmbedEditor;
+
+    constructor(readonly ui: typeof elements) {
+        this.rolePickers = {
+            admin: makeRolePicker(ui.adminRoleInput),
+            mod: makeRolePicker(ui.modRoleInput),
+            jr: makeRolePicker(ui.jrRoleInput),
+            verified: makeRolePicker(ui.verifiedRoleInput),
+        };
+        this.embedEditor = new EmbedEditor(ui, () => this.currentGuildRoles, () => this.currentGuildChannels);
     }
-    catch (error) { showMessage(`Save failed: ${errMsg(error)}`, 'bg-red-500'); }
-});
-elements.deleteConfigBtn.addEventListener('click', async () => {
-    const shouldDelete = await confirmModal(`Are you sure you want to permanently delete the config for Guild ID: ${elements.guildSelect.value} from the database?`);
-    if (!shouldDelete) return;
-    const res = await fetch(`/api/${encodeURIComponent(elements.guildSelect.value)}`, { method: 'DELETE', credentials: 'include', });
-    if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || `Failed to delete guild ${elements.guildSelect.value} (${res.status})`);
+
+    renderGuildGrid() {
+        renderGuildGrid(this);
     }
-    showMessage('Configuration deleted from database.', 'bg-green-500');
-    elements.guildSelect!.value = '';
-    await refreshGuildSelect();
-});
-initTabs();
-initSubtabs();
-await refreshGuildSelect();
+
+    async refreshGuildSelect() {
+        await refreshGuildSelect(this);
+    }
+
+    async loadSelectedGuild(guildId: string | null = null) {
+        await loadSelectedGuild(this, guildId);
+    }
+
+    renderConfig(config: GuildConfigDoc) {
+        renderConfig(this, config);
+    }
+
+    async initialize() {
+        const { ui } = this;
+        ui.guildSelect.addEventListener('change', async () => { await this.loadSelectedGuild(ui.guildSelect.value || null); });
+        ui.loginBtn.addEventListener('click', () => { window.location.href = `/api/auth/discord/login`; });
+        ui.connectTwitchBtn.addEventListener('click', async () => {
+            if (ui.connectTwitchBtn.dataset.connected !== 'true') {
+                const guildId = ui.guildSelect.value;
+                if (!guildId) return;
+                const params = new URLSearchParams({ guildId });
+                window.location.href = `/api/auth/twitch/login?${params}`;
+                return;
+            }
+            ui.connectTwitchBtn.disabled = true;
+            try {
+                const response = await fetch(`/api/auth/twitch?guildId=${encodeURIComponent(ui.guildSelect.value)}`, { method: 'DELETE', credentials: 'include' });
+                const result = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(result.error || 'Could not unlink Twitch');
+                setTwitchSettingsAvailability(false);
+                showMessage('Twitch account unlinked.', 'bg-green-500');
+            } catch (error) {
+                showMessage(`Twitch unlink failed: ${errMsg(error)}`, 'bg-red-500');
+            } finally {
+                ui.connectTwitchBtn.disabled = false;
+            }
+        });
+        ui.logoutBtn.addEventListener('click', async () => {
+            await fetch(`/api/auth/logout`, { method: 'POST', credentials: 'include' });
+            const { loginBtn, logoutBtn, authStatus, saveConfigBtn, channelsContainer } = ui;
+            setDiscordUserAvatar();
+            loginBtn.classList.remove('hidden');
+            logoutBtn.classList.add('hidden');
+            saveConfigBtn.classList.add('hidden');
+            channelsContainer.classList.add('hidden');
+            authStatus.textContent = 'Not logged in';
+            ui.guildSelect.value = '';
+            await this.refreshGuildSelect();
+        });
+        ui.addPublicChannelBtn.addEventListener('click', () => createChannelInput(
+            ui.publicChannelsSection, '', '', 'public', this.currentGuildRoles, this.currentGuildChannels,
+        ));
+        ui.addMediaBtn.addEventListener('click', () => {
+            ui.GeneralChannelsSection.appendChild(createArrayChannelInput('', this.currentGuildChannels));
+        });
+        ui.addReactionBtn.addEventListener('click', () => createChannelInput(
+            ui.reactionsSection, '', '', 'reaction', this.currentGuildRoles, this.currentGuildChannels,
+        ));
+        ui.addStringBtn.addEventListener('click', () => createChannelInput(
+            ui.Responses, '', '', 'response', this.currentGuildRoles, this.currentGuildChannels,
+        ));
+        ui.addReasonWeightBtn.addEventListener('click', () => createReasonWeightInput(ui.reasonsWeightsSection, this.currentAutomodRules, '', '', 1));
+        ui.addAutomodStageBtn.addEventListener('click', () => createAutomodStageInput(ui.automodStagesSection, { label: '', minutes: 0 }));
+        ui.addTwitchAutomodStageBtn.addEventListener('click', () => createAutomodStageInput(ui.twitchAutomodStagesSection, { label: '', minutes: 0 }));
+        ui.saveConfigBtn.addEventListener('click', async () => {
+            const includeTwitchSettings = ui.connectTwitchBtn.dataset.connected === 'true';
+            const invalidAutomodInput = [
+                ...ui.automodSection.querySelectorAll<HTMLInputElement>('[data-automod-value]'),
+                ...(includeTwitchSettings
+                    ? [...ui.twitchAutomodSection.querySelectorAll<HTMLInputElement>('[data-automod-value]')]
+                    : []),
+            ].find(input => input.type === 'number' && (!input.value.trim() || !input.checkValidity()));
+            if (invalidAutomodInput) {
+                invalidAutomodInput.reportValidity();
+                showMessage('AutoMod thresholds must be valid numbers within their allowed ranges.', 'bg-red-500');
+                return;
+            }
+            if (!ui.adminRoleInput.value.trim() || !ui.modRoleInput.value.trim()) {
+                showMessage('Admin and Mod Role IDs are both required (Staff Roles tab).', 'bg-red-500');
+                return;
+            }
+            if (!hasValidAutomodStages(ui.automodStagesSection)
+                || (includeTwitchSettings && !hasValidAutomodStages(ui.twitchAutomodStagesSection))) {
+                showMessage('Add at least one stage, and give each stage a label and a whole-number mute duration of 0 or more.', 'bg-red-500');
+                return;
+            }
+            if (!hasValidXpCurve(ui.xpSection)) {
+                showMessage('XP curve values must be valid numbers; base multiplier and exponent must be nonnegative, and rounding divisor must be greater than 0.', 'bg-red-500');
+                return;
+            }
+            const config = getFormValues(includeTwitchSettings);
+            try {
+                const res = await fetch(`/api/${encodeURIComponent(ui.guildSelect.value)}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify(config),
+                });
+                if (!res.ok) {
+                    const body = await res.json().catch(() => ({}));
+                    throw new Error(body.error || `Failed to save guild ${ui.guildSelect.value} (${res.status})`);
+                }
+                showMessage('Saved to database!', 'bg-green-500');
+            } catch (error) {
+                showMessage(`Save failed: ${errMsg(error)}`, 'bg-red-500');
+            }
+        });
+        ui.deleteConfigBtn.addEventListener('click', async () => {
+            const shouldDelete = await confirmModal(`Are you sure you want to permanently delete the config for Guild ID: ${ui.guildSelect.value} from the database?`);
+            if (!shouldDelete) return;
+            const res = await fetch(`/api/${encodeURIComponent(ui.guildSelect.value)}`, { method: 'DELETE', credentials: 'include' });
+            if (!res.ok) {
+                const body = await res.json().catch(() => ({}));
+                throw new Error(body.error || `Failed to delete guild ${ui.guildSelect.value} (${res.status})`);
+            }
+            showMessage('Configuration deleted from database.', 'bg-green-500');
+            ui.guildSelect.value = '';
+            await this.refreshGuildSelect();
+        });
+        initTabs();
+        initSubtabs();
+        initSettingsTabs();
+        await this.refreshGuildSelect();
+    }
+}
+const configurator = new ConfiguratorController(elements);
+await configurator.initialize();
