@@ -57,7 +57,7 @@
             <span>Config Settings</span>
           </button>
         </div>
-        <div id="tabBar" class="flex border-b border-gray-600">
+        <div id="tabBar" class="flex border border-gray-600 rounded-lg">
           <button id="modChannelsTab" class="tab-btn" data-target="modChannelsContent">Log Channels</button>
           <button id="autoModTab" class="tab-btn" data-target="autoModContent">AutoMod Settings</button>
           <button id="publicChannelsTab" class="tab-btn" data-target="publicChannelsContent">Public Channels</button>
@@ -115,51 +115,91 @@
                   data-subtarget="twitchAutoModSubcontent">Twitch Chat</button>
               </div>
           <div id="automodSettingsSubcontent" class="subtab-content space-y-5">
-            <section class="space-y-2">
-              <h3 class="text-lg font-semibold">Thresholds</h3>
-              <div id="AutomodSection"></div>
-            </section>
-            <section class="space-y-2">
-              <h3 class="text-lg font-semibold">Message Reasons &amp; Weights</h3>
-              <p class="text-sm text-gray-400">Only active categories are enforced. Add a category to enable it and set its
-                reason/weight; remove it to disable that check entirely.</p>
+            <div class="settings-tab-group space-y-5">
+              <div class="flex flex-wrap border-b border-gray-600" role="tablist" aria-label="Discord AutoMod settings">
+                <button id="discordThresholdsTab" type="button" class="settings-tab-btn settings-tab-btn-active" role="tab"
+                  aria-selected="true" aria-controls="discordThresholdsPanel"
+                  data-settings-target="discordThresholdsPanel">Thresholds</button>
+                <button id="discordMessageReasonsTab" type="button" class="settings-tab-btn" role="tab" aria-selected="false"
+                  aria-controls="discordMessageReasonsPanel" data-settings-target="discordMessageReasonsPanel">Message Reasons &amp;
+                  Weights</button>
+                <button id="discordRuleReasonsTab" type="button" class="settings-tab-btn" role="tab" aria-selected="false"
+                  aria-controls="discordRuleReasonsPanel" data-settings-target="discordRuleReasonsPanel">Rule Reasons &amp;
+                  Weights</button>
+                <button id="discordPunishmentStagesTab" type="button" class="settings-tab-btn" role="tab" aria-selected="false"
+                  aria-controls="discordPunishmentStagesPanel" data-settings-target="discordPunishmentStagesPanel">Punishment
+                  Stages</button>
+              </div>
+              <section id="discordThresholdsPanel" class="settings-tab-content space-y-2" role="tabpanel"
+                aria-labelledby="discordThresholdsTab">
+                <div id="AutomodSection"></div>
+              </section>
+              <section id="discordMessageReasonsPanel" class="settings-tab-content space-y-2 hidden" role="tabpanel"
+                aria-labelledby="discordMessageReasonsTab">
+                <p class="text-sm text-gray-400">Only active categories are enforced. Add a category to enable it and set its
+                  reason/weight; remove it to disable that check entirely.</p>
                 <div id="messageReasonsWeightsSection" class="space-y-2"></div>
                 <div id="addMessageReasonButtons" class="flex gap-2 flex-wrap"></div>
-            </section>
-            <section class="space-y-2">
-              <h3 class="text-lg font-semibold">Rule Reasons &amp; Weights</h3>
-              <div id="reasonsWeightsSection" class="space-y-2"></div>
-              <button id="addReasonWeightBtn" class="add-btn">Add Rule Weight</button>
-            </section>
-            <section class="space-y-2">
-              <h3 class="text-lg font-semibold">Punishment Stages</h3>
-              <p class="text-sm text-gray-400">Stages are applied in order as active warnings accumulate. A mute duration of 0 means
-                warning only; warnings beyond the last stage use the final stage.</p>
-              <div id="automodStagesSection" class="space-y-2"></div>
-              <button id="addAutomodStageBtn" type="button" class="add-btn">Add Stage</button>
-            </section>
+              </section>
+              <section id="discordRuleReasonsPanel" class="settings-tab-content space-y-2 hidden" role="tabpanel"
+                aria-labelledby="discordRuleReasonsTab">
+                <div id="reasonsWeightsSection" class="space-y-2"></div>
+                <button id="addReasonWeightBtn" class="add-btn">Add Rule Weight</button>
+              </section>
+              <section id="discordPunishmentStagesPanel" class="settings-tab-content space-y-2 hidden" role="tabpanel"
+                aria-labelledby="discordPunishmentStagesTab">
+                <p class="text-sm text-gray-400">Stages are applied in order as active warnings accumulate. A mute duration of 0 means
+                  warning only; warnings beyond the last stage use the final stage.</p>
+                <div id="automodStagesSection" class="space-y-2"></div>
+                <button id="addAutomodStageBtn" type="button" class="add-btn">Add Stage</button>
+              </section>
             </div>
+          </div>
             <div id="twitchAutoModSubcontent" class="subtab-content space-y-4 hidden">
-              <p id="twitchModuleLinkNotice" class="text-sm text-gray-400">Link the Twitch module first before configuring settings.
+              <p id="twitchModuleLinkNotice" class="text-sm text-gray-400">Only the guild owner can link the Twitch module before configuring settings.
               </p>
               <button id="connectTwitchBtn" type="button" class="auth-btn hidden bg-purple-500 hover:bg-purple-600">
                 Link Twitch Chat Module
               </button>
               <div id="twitchAutoModSettings" class="space-y-4 hidden">
                 <p class="text-sm text-gray-400">Twitch chat moderation has its own duplicate-message, rapid-message, and
-                  excessive-caps
-                  thresholds, reason weights, and punishment stages.</p>
-                <div id="twitchAutomodSection" class="space-y-2"></div>
-                <div id="twitchMessageReasonsWeightsSection" class="space-y-2"></div>
-                <div id="twitchAddMessageReasonButtons" class="flex gap-2 flex-wrap"></div>
-                <p class="text-sm text-gray-400">Stages are applied as Twitch warnings accumulate. A timeout duration of 0 means
-                  warning
-                  only; warnings beyond the last stage use the final stage.</p>
-                <div id="twitchAutomodStagesSection" class="space-y-2"></div>
-                <button id="addTwitchAutomodStageBtn" type="button" class="add-btn">Add Twitch Stage</button>
-              </div>
-  </div>
-  </div>
+                  excessive-caps thresholds, reason weights, and punishment stages.</p>
+                  <div class="settings-tab-group space-y-5">
+                    <div class="flex flex-wrap border-b border-gray-600" role="tablist" aria-label="Twitch AutoMod settings">
+                      <button id="twitchThresholdsTab" type="button" class="settings-tab-btn settings-tab-btn-active" role="tab"
+                        aria-selected="true" aria-controls="twitchThresholdsPanel"
+                        data-settings-target="twitchThresholdsPanel">Thresholds</button>
+                      <button id="twitchMessageReasonsTab" type="button" class="settings-tab-btn" role="tab" aria-selected="false"
+                        aria-controls="twitchMessageReasonsPanel" data-settings-target="twitchMessageReasonsPanel">Message Reasons &amp;
+                        Weights</button>
+                      <button id="twitchPunishmentStagesTab" type="button" class="settings-tab-btn" role="tab" aria-selected="false"
+                        aria-controls="twitchPunishmentStagesPanel" data-settings-target="twitchPunishmentStagesPanel">Punishment
+                        Stages</button>
+                    </div>
+                    <section id="twitchThresholdsPanel" class="settings-tab-content space-y-2" role="tabpanel"
+                      aria-labelledby="twitchThresholdsTab">
+                      <h3 class="text-lg font-semibold">Thresholds</h3>
+                      <div id="twitchAutomodSection" class="space-y-2"></div>
+                  </section>
+                  <section id="twitchMessageReasonsPanel" class="settings-tab-content space-y-2 hidden" role="tabpanel"
+                    aria-labelledby="twitchMessageReasonsTab">
+                    <h3 class="text-lg font-semibold">Message Reasons &amp; Weights</h3>
+                    <div id="twitchMessageReasonsWeightsSection" class="space-y-2"></div>
+                    <div id="twitchAddMessageReasonButtons" class="flex gap-2 flex-wrap"></div>
+                  </section>
+                  <section id="twitchPunishmentStagesPanel" class="settings-tab-content space-y-2 hidden" role="tabpanel"
+                    aria-labelledby="twitchPunishmentStagesTab">
+                    <h3 class="text-lg font-semibold">Punishment Stages</h3>
+                    <p class="text-sm text-gray-400">Stages are applied as Twitch warnings accumulate. A timeout duration of 0 means
+                      warning only; warnings beyond the last stage use the final stage.</p>
+                      <div id="twitchAutomodStagesSection" class="space-y-2"></div>
+                      <button id="addTwitchAutomodStageBtn" type="button" class="add-btn">Add Twitch Stage</button>
+                  </section>
+                  </div>
+                  </div>
+            </div>
+            </div>
+            </div>
   <div id="xpcurve" class="tab-content bg-gray-700 p-4 rounded-xl space-y-4 shadow-inner hidden">
     <p class="text-sm text-gray-400">Required XP per level is calculated as round((level ^ exponent × base multiplier + flat offset) ÷ rounding divisor). A base multiplier of 0 disables XP awards.</p>
     <div id="xpSection" class="space-y-2"></div>
@@ -297,6 +337,28 @@
       sends or updates its Discord message. Use Save separately to persist other configuration changes.</p>
     <div id="embedFormFields" class="space-y-4 mt-2"></div>
   </template>
+  <template id="embedFieldRowTemplate">
+    <div class="row gap-2">
+      <input type="text" placeholder="Field Name" class="field-name" data-field-name>
+      <textarea placeholder="Field Value" class="field-value" data-field-value></textarea>
+      <span class="flex items-center gap-1 text-gray-300 text-sm self-start">
+        <input type="checkbox" data-field-inline>Inline
+      </span>
+      <button type="button" class="remove-btn self-start" data-remove-field-row>&times;</button>
+    </div>
+  </template>
+  <template id="reactionRoleRowTemplate">
+    <div class="row gap-2">
+      <input type="text" placeholder="Emoji" class="field-name" data-reaction-emoji style="max-width:90px">
+      <select class="field" data-reaction-role>
+        <option value="">-- Select a role --</option>
+      </select>
+      <button type="button" class="remove-btn self-start" data-remove-reaction-row>&times;</button>
+    </div>
+  </template>
+  <template id="addOptionalEmbedFieldButtonTemplate">
+    <button type="button" class="add-btn" data-show-optional></button>
+  </template>
   <template id="newEmbedDetailsTemplate">
     <input type="text" id="newEmbedNameInput" class="field" placeholder="new-embed-key" style="max-width:200px">
     <select id="newEmbedFormatSelect" class="field" style="max-width:160px">
@@ -320,6 +382,12 @@
     <span data-log-channel-key="applyChannel">Staff Applications</span>
     <span data-log-channel-key="voicelogChannel">Voice chat events</span>
   </template>
+  <template id="logChannelInputTemplate">
+    <div class="row relative">
+      <span class="field-label" data-channel-name></span>
+      <select class="field" data-channel-id></select>
+    </div>
+  </template>
   <template id="automodThresholdFields">
     <div data-automod-key="Duplicatespamthreshold">
       <span class="field-label" data-automod-name>Duplicate message threshold</span>
@@ -340,6 +408,12 @@
     <div data-automod-key="messagethreshold">
       <span class="field-label" data-automod-name>Message threshold</span>
       <input type="number" min="1" step="1" required class="field" data-automod-value>
+    </div>
+  </template>
+  <template id="automodFallbackFieldTemplate">
+    <div class="row relative">
+      <span class="field-label" data-automod-name></span>
+      <input type="text" class="field" data-automod-value>
     </div>
   </template>
   <template id="xpCurveFields">
@@ -375,6 +449,9 @@
     <button type="button" class="add-btn" data-message-reason="BannedWords">Banned Words</button>
     <button type="button" class="add-btn" data-message-reason="capSpam" data-twitch-reason>Excessive Caps</button>
     <button type="button" class="add-btn" data-message-reason="maskedLinks">Masked Links</button>
+  </template>
+  <template id="addMessageReasonButtonTemplate">
+    <button type="button" class="add-btn" data-add-message-reason></button>
   </template>
   <template id="optionalEmbedFieldGroups">
     <div class="flex flex-col" data-optional-field="color" data-optional-label="Color">
