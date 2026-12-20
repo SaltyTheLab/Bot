@@ -1,11 +1,10 @@
 import type {
     APIEmbed, APIRole, APISectionComponent, APIContainerComponent, APIThumbnailComponent, APITextDisplayComponent, APIMediaGalleryComponent, APIFileComponent, APISeparatorComponent
 } from 'discord-api-types/v10';
-export type Role = 'owner' | 'admin' | 'mod';
 export type SectionType = 'mod' | 'public' | 'reaction' | 'response' | 'automod';
 export type V2Kind = 'container' | 'section' | 'textDisplay' | 'thumbnail' | 'mediaGallery' | 'file' | 'separator';
 
-export type GuildSummary = { guildId: string; name: string | null; icon: string | null; role: Role }
+export type GuildSummary = { guildId: string; name: string | null; icon: string | null; role: 'owner' | 'admin' | 'mod' }
 export type GuildChannel = { id: string; name: string; type: number; position?: number; parent_id?: string | null; categoryName?: string }
 export type AutomodRule = { id: string; name: string }
 export type ReasonWeight = { reason: string; weight: number }
@@ -40,39 +39,41 @@ export type MessageConfig = {
     reactions?: ReactionRole[];
     messageId?: string;
 }
-export type AutomodSettings = {
-    messagereasonsandweights?: Record<string, ReasonWeight>;
-    automodreasonsandweights?: Record<string, ReasonWeight>;
-} & Record<string, unknown>;
-export type TwitchAutomodSettings = {
-    Duplicatespamthreshold?: number;
-    spamthreshold?: number;
-    capsthreshold?: number;
-    messagereasonsandweights?: Record<string, ReasonWeight>;
-    stages?: PunishmentStage[];
-};
 export type GuildConfigDoc = {
     guildId: string;
-    name?: string | null;
-    ownerId?: string;
-    verifiedRole?: string;
-    staffroles?: string[];
-    modChannels?: Record<string, string>;
-    publicChannels?: Record<string, string>;
-    generalchannels?: string[];
-    reactions?: Record<string, string | string[]>;
-    guildRoles?: APIRole[]
-    responses?: Record<string, string>;
-    automodsettings?: AutomodSettings;
-    twitchAutomodSettings?: TwitchAutomodSettings;
-    Stages?: PunishmentStage[];
-    baseMultiplier?: number;
-    exponent?: number;
-    flatOffset?: number;
-    roundToNearest?: number;
-    messageConfigs?: Record<string, MessageConfig>;
-    _viewerRole: Role;
-    twitchConnected?: boolean;
+    name: string | null;
+    ownerId: string;
+    verifiedRole: string;
+    staffroles: string[];
+    modChannels: Record<string, string>;
+    publicChannels: Record<string, string>;
+    generalchannels: string[];
+    reactions: Record<string, string | string[]>;
+    guildRoles: APIRole[]
+    responses: Record<string, string>;
+    automodsettings: {
+        messagereasonsandweights: Record<string, ReasonWeight>;
+        automodreasonsandweights: Record<string, ReasonWeight>;
+        autokickthreshold: number;
+        spamthreshold: number;
+        spamwindowseconds: number;
+    };
+    twitchAutomodSettings: {
+        Duplicatespamthreshold: number;
+        spamthreshold: number;
+        spamwindowseconds: number;
+        capsthreshold: number;
+        messagereasonsandweights: Record<string, ReasonWeight>;
+        stages: PunishmentStage[];
+    };
+    Stages: PunishmentStage[];
+    baseMultiplier: number;
+    exponent: number;
+    flatOffset: number;
+    roundToNearest: number;
+    messageConfigs: Record<string, MessageConfig>;
+    _viewerRole: 'owner' | 'admin' | 'mod';
+    twitchConnected: boolean;
     guildChannels: GuildChannel[];
     rules: AutomodRule[];
     staffRoles: APIRole[]

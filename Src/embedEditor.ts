@@ -355,7 +355,7 @@ export class EmbedEditor {
         return wrap;
     }
     private renderEmbedForm(container: HTMLElement) {
-        const formContainer = container.querySelector('#embedFormFields') as HTMLFormElement;
+        const formContainer = container.querySelector<HTMLFormElement>('#embedFormFields')!;
         if (!this.activeEmbedKey || !this.messageConfigsDraft[this.activeEmbedKey]) { formContainer.innerHTML = ''; return; }
         if (this.messageConfigsDraft[this.activeEmbedKey]!.format === 'v2') {
             const components = this.messageConfigsDraft[this.activeEmbedKey]!.components || [];
@@ -381,10 +381,9 @@ export class EmbedEditor {
         const channelSelect = formContainer.querySelector<HTMLSelectElement>('[data-embed-field="channelid"]');
         if (!channelSelect) throw new Error('Missing channel selector in embed form.');
         this.populateEmbedChannelOptions(channelSelect, this.messageConfigsDraft[this.activeEmbedKey]!.channelid || '');
-        const buttonsEl = formContainer.querySelector('#optionalFieldButtons') as HTMLElement;
-        const groupsEl = formContainer.querySelector('#optionalFieldGroups') as HTMLElement;
-        const optionalTemplate = document.getElementById('optionalEmbedFieldGroups');
-        if (!(optionalTemplate instanceof HTMLTemplateElement)) throw new Error('Missing optional embed field templates.');
+        const buttonsEl = formContainer.querySelector('#optionalFieldButtons')!;
+        const groupsEl = formContainer.querySelector('#optionalFieldGroups')!;
+        const optionalTemplate = document.getElementById('optionalEmbedFieldGroups') as HTMLTemplateElement;
         groupsEl.replaceChildren(optionalTemplate.content.cloneNode(true));
         const optionalGroups = Array.from(groupsEl.querySelectorAll<HTMLElement>('[data-optional-field]'));
         const setInputValue = (field: string, value: string) => {
