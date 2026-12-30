@@ -8,10 +8,8 @@
   <script type="module" src="./controller.ts" defer></script>
 </head>
 <body class="bg-gray-900 text-gray-100 p-4 rounded-xl shadow-lg space-y-6">
-  <div id="messageBox"></div>
+  
   <h1 class="text-3xl font-bold text-blue-400 justify-center"> Bot Configuration</h1>
-  <h2 class="text-3xl font-semibold text-red-400 justify-center">All edits are only kept locally until you hit save.
-  </h2>
   <!-- Auth -->
         <div class="panel flex items-center justify-between">
           <div class="flex min-w-0 items-center gap-2">
@@ -19,8 +17,7 @@
             <span id="authStatus" class="text-gray-300">Checking login status...</span>
           </div>
           <div>
-            <button id="loginBtn" class="auth-btn hidden bg-indigo-500 hover:bg-indigo-600">Login with
-            <p class="text-sm text-gray-400"></p>
+            <button id="loginBtn" class="auth-btn hidden bg-indigo-500 hover:bg-indigo-600">Login with Discord
             <button id="logoutBtn" class=" auth-btn hidden bg-gray-500 hover:bg-gray-600">Logout</button>
           </div>
       </div>
@@ -42,12 +39,8 @@
       <!-- Action Buttons-->
       <div class="flex justify-left flex-row items-center mt-6">
         <span id="buttoncolumnMessage" class="text-gray-400">Please select a guild or invite the bot</span>
-        <div>
-          <button id="saveConfigBtn" class="action-btn bg-green-500 hover:bg-green-600 hidden">Save</button>
-          <button id="deleteConfigBtn" class="action-btn bg-red-500 hover:bg-red-600 hidden">Delete Guild Config</button>
-          <button id="downloadConfigBtn" class="action-btn bg-blue-500  hover:bg-blue-600 hidden">Export Backup(JSON)</button>
-        </div>
       </div>
+      <div id="messageBox"></div>
       <!--Config tabs-->
       <div id="channelsContainer" class="space-y-6">
         <div class="flex items-center justify-between">
@@ -162,8 +155,6 @@
                 Link Twitch Chat Module
               </button>
               <div id="twitchAutoModSettings" class="space-y-4 hidden">
-                <p class="text-sm text-gray-400">Twitch chat moderation has its own duplicate-message, rapid-message, and
-                  excessive-caps thresholds, reason weights, and punishment stages.</p>
                   <div class="settings-tab-group space-y-5">
                     <div class="flex flex-wrap border-b border-gray-600" role="tablist" aria-label="Twitch AutoMod settings">
                       <button id="twitchThresholdsTab" type="button" class="settings-tab-btn settings-tab-btn-active" role="tab"
@@ -216,12 +207,6 @@
       <input type="hidden">
     </div>
   </template>
-  <template id="guildRoleOrder">
-    <span data-guild-role="owner" data-order="0"></span>
-    <span data-guild-role="admin" data-order="1"></span>
-    <span data-guild-role="mod" data-order="2"></span>
-    <span data-guild-role="invite" data-order="3"></span>
-  </template>
   <template id="guildAvatarTemplate">
     <span
       class="relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gray-600 text-lg font-semibold text-gray-200"
@@ -245,66 +230,6 @@
       <span class="w-full truncate font-medium" data-guild-card-name></span>
       <span class="text-xs capitalize text-gray-400" data-guild-card-role></span>
     </button>
-  </template>
-  <template id="automodStageInputTemplate">
-    <div class="row items-center">
-      <span class="field-label" data-stage-index></span>
-      <input type="text" class="field" data-stage-label aria-label="Next punishment label"
-        placeholder="Next punishment label">
-      <input type="number" class="field" data-stage-minutes aria-label="Mute minutes at this stage" min="0" step="1"
-        placeholder="Mute minutes at this stage">
-      <button type="button" class="add-btn" data-stage-up title="Move stage up"
-        aria-label="Move stage up">&#8593;</button>
-      <button type="button" class="add-btn" data-stage-down title="Move stage down"
-        aria-label="Move stage down">&#8595;</button>
-      <button type="button" class="remove-btn" data-stage-remove title="Remove stage"
-        aria-label="Remove stage">&times;</button>
-    </div>
-  </template>
-  <template id="channelInputTemplate">
-    <div class="row">
-      <input type="text" class="channel-row" data-channel-name>
-      <input type="text" class="field" data-channel-id>
-      <button type="button" class="remove-btn">&times;</button>
-    </div>
-  </template>
-  <template id="publicChannelInputTemplate">
-    <div class="row">
-      <input type="text" class="channel-row" data-channel-name>
-      <select class="field" data-channel-id></select>
-      <button type="button" class="remove-btn">&times;</button>
-    </div>
-  </template>
-  <template id="reactionChannelInputTemplate">
-    <div class="row">
-      <input type="text" class="channel-row" data-channel-name>
-      <select class="field" data-channel-id multiple size="4"></select>
-      <button type="button" class="remove-btn self-start">&times;</button>
-    </div>
-  </template>
-  <template id="reasonWeightInputTemplate">
-    <div class="flex items-center gap-2">
-      <select class="field" data-rw-ruleid>
-        <option value="">-- Select Rule --</option>
-      </select>
-      <input type="text" placeholder="Reason" class="field" data-rw-reason>
-      <input type="number" step="1" placeholder="Weight" class="field" data-rw-weight>
-      <button type="button" class="remove-btn">&times;</button>
-    </div>
-  </template>
-  <template id="messageReasonWeightInputTemplate">
-    <div class="flex items-center gap-2">
-      <span class="field-label" style="min-width:200px" data-mrw-label></span>
-      <input type="text" placeholder="Reason" class="field" data-mrw-reason>
-      <input type="number" step="1" placeholder="Weight" class="field" data-mrw-weight>
-      <button type="button" class="remove-btn" data-remove-message-reason>&times;</button>
-    </div>
-  </template>
-  <template id="generalChannelInputTemplate">
-    <div class="flex items-center gap-2">
-      <select class="field" data-array-value="channel"></select>
-      <button type="button" class="remove-btn">&times;</button>
-    </div>
   </template>
   <template id="confirmModalTemplate">
     <div class="fixed inset-0 bg-black flex items-center justify-center z-50 p-4">
@@ -336,6 +261,30 @@
     <p class="text-xs text-yellow-400 mt-1 hidden" id="pushEmbedHint">Push saves this embed's current form contents, then
       sends or updates its Discord message. Use Save separately to persist other configuration changes.</p>
     <div id="embedFormFields" class="space-y-4 mt-2"></div>
+  </template>
+  <template id="v2EmbedFormTemplate">
+    <div class="flex flex-col gap-2">
+      <span class="field-label text-red-400">Channel ID</span>
+      <select class="field" data-embed-field="channelid"></select>
+      <p class="text-sm text-yellow-400">Format can't be changed after creation — switching to Standard means deleting
+        this entry and sending a new one.</p>
+      <div id="v2TreeRoot" class="space-y-3 mt-2"></div>
+      <div id="v2RootAddButtons" class="flex gap-2 flex-wrap"></div>
+    </div>
+  </template>
+  <template id="standardEmbedFormTemplate">
+    <div class="flex flex-col">
+      <div id="optionalFieldButtons" class="flex gap-2 flex-wrap"></div>
+      <span class="field-label text-red-400">Channel</span>
+      <select class="field" data-embed-field="channelid"></select>
+      <span class="field-label">Title</span>
+      <input type="text" class="field" data-embed-field="title">
+      <span class="field-label">Description</span>
+      <textarea class="field" data-embed-field="description"></textarea>
+      <span class="field-label">Author Name</span>
+      <input type="text" class="field" data-embed-field="author.name">
+      <div id="optionalFieldGroups" class="space-y-3"></div>
+    </div>
   </template>
   <template id="embedFieldRowTemplate">
     <div class="row gap-2">
@@ -369,18 +318,71 @@
       after creation. Switching a message between Standard and Components V2 later means deleting the existing message on
       Discord and sending a new one — the bot can't convert it in place.</p>
   </template>
-  <template id="logChannelLabels">
-    <span data-log-channel-key="mutelogChannel">Moderation Actions Channel</span>
-    <span data-log-channel-key="deletedlogChannel">Deleted Message Events</span>
-    <span data-log-channel-key="welcomeChannel">User joins/leaves</span>
-    <span data-log-channel-key="updatedlogChannel">Edited Message Events</span>
-    <span data-log-channel-key="namelogChannel">Username change Events</span>
-    <span data-log-channel-key="banlogChannel">Ban Events</span>
-    <span data-log-channel-key="appealChannel">Ban Appeals Channel</span>
-    <span data-log-channel-key="applicationChannel">Application Submitting</span>
-    <span data-log-channel-key="adminChannel">Admin Chat</span>
-    <span data-log-channel-key="applyChannel">Staff Applications</span>
-    <span data-log-channel-key="voicelogChannel">Voice chat events</span>
+  <template id="fieldInputTemplate">
+    <label class="row items-center">
+      <span class="field-label" data-field-label></span>
+      <input type="text" class="field" data-field-input>
+    </label>
+  </template>
+  <template id="automodStageInputTemplate">
+    <div class="row items-center">
+      <span class="field-label" data-stage-index></span>
+      <input type="text" class="field" data-stage-label aria-label="Next punishment label"
+        placeholder="Next punishment label">
+      <input type="number" class="field" data-stage-minutes aria-label="Mute minutes at this stage" min="0" step="1"
+        placeholder="Mute minutes at this stage">
+      <button type="button" class="add-btn" data-stage-up title="Move stage up"
+        aria-label="Move stage up">&#8593;</button>
+      <button type="button" class="add-btn" data-stage-down title="Move stage down"
+        aria-label="Move stage down">&#8595;</button>
+      <button type="button" class="remove-btn" data-stage-remove title="Remove stage"
+        aria-label="Remove stage">&times;</button>
+    </div>
+  </template>
+  <template id="channelInputTemplate">
+    <div class="row">
+      <input type="text" class="channel-row" data-channel-name>
+      <input type="text" class="field" data-channel-id>
+      <button type="button" class="remove-btn" data-remove-row>&times;</button>
+    </div>
+  </template>
+  <template id="publicChannelInputTemplate">
+    <div class="row">
+      <input type="text" class="channel-row" data-channel-name>
+      <select class="field" data-channel-id></select>
+      <button type="button" class="remove-btn" data-remove-row>&times;</button>
+    </div>
+  </template>
+  <template id="reactionChannelInputTemplate">
+    <div class="row">
+      <input type="text" class="channel-row" data-channel-name>
+      <select class="field" data-channel-id multiple size="4"></select>
+      <button type="button" class="remove-btn self-start" data-remove-row>&times;</button>
+    </div>
+  </template>
+  <template id="reasonWeightInputTemplate">
+    <div class="flex items-center gap-2" data-rw-key>
+      <select class="field" data-rw-ruleid>
+        <option value="">-- Select Rule --</option>
+      </select>
+      <input type="text" placeholder="Reason" class="field" data-rw-reason>
+      <input type="number" step="1" placeholder="Weight" class="field" data-rw-weight>
+      <button type="button" class="remove-btn" data-remove-row>&times;</button>
+    </div>
+  </template>
+  <template id="messageReasonWeightInputTemplate">
+    <div class="flex items-center gap-2" data-mrw-key>
+      <span class="field-label" style="min-width:200px" data-mrw-label></span>
+      <input type="text" placeholder="Reason" class="field" data-mrw-reason>
+      <input type="number" step="1" placeholder="Weight" class="field" data-mrw-weight>
+      <button type="button" class="remove-btn" data-remove-message-reason>&times;</button>
+    </div>
+  </template>
+  <template id="generalChannelInputTemplate">
+    <div class="flex items-center gap-2">
+      <select class="field" data-array-value="channel"></select>
+      <button type="button" class="remove-btn" data-remove-row>&times;</button>
+    </div>
   </template>
   <template id="logChannelInputTemplate">
     <div class="row relative">
@@ -388,70 +390,13 @@
       <select class="field" data-channel-id></select>
     </div>
   </template>
-  <template id="automodThresholdFields">
-    <div data-automod-key="Duplicatespamthreshold">
-      <span class="field-label" data-automod-name>Duplicate message threshold</span>
-      <input type="number" min="1" step="1" required class="field" data-automod-value>
+  <template id="messageReasonAddButtonRowTemplate">
+    <div class="contents">
+      <button type="button" class="add-btn" data-add-message-reason></button>
     </div>
-    <div data-automod-key="spamthreshold">
-      <span class="field-label" data-automod-name>Messages per 8 seconds</span>
-      <input type="number" min="1" step="1" required class="field" data-automod-value>
-    </div>
-    <div data-automod-key="capsthreshold">
-      <span class="field-label" data-automod-name>Uppercase ratio</span>
-      <input type="number" min="0" max="1" step="any" required class="field" data-automod-value>
-    </div>
-    <div data-automod-key="mediathreshold">
-      <span class="field-label" data-automod-name>Media threshold</span>
-      <input type="number" min="0" step="1" required class="field" data-automod-value>
-    </div>
-    <div data-automod-key="messagethreshold">
-      <span class="field-label" data-automod-name>Message threshold</span>
-      <input type="number" min="1" step="1" required class="field" data-automod-value>
-    </div>
-  </template>
-  <template id="automodFallbackFieldTemplate">
-    <div class="row relative">
-      <span class="field-label" data-automod-name></span>
-      <input type="text" class="field" data-automod-value>
-    </div>
-  </template>
-  <template id="xpCurveFields">
-    <label class="row items-center">
-      <span class="field-label">Base multiplier</span>
-      <input type="number" step="any" min="0" class="field" data-xp-field="baseMultiplier" data-xp-fallback="0"
-        aria-label="Base multiplier">
-    </label>
-    <label class="row items-center">
-      <span class="field-label">Exponent</span>
-      <input type="number" step="any" min="0" class="field" data-xp-field="exponent" data-xp-fallback="0"
-        aria-label="Exponent">
-    </label>
-    <label class="row items-center">
-      <span class="field-label">Flat offset</span>
-      <input type="number" step="any" class="field" data-xp-field="flatOffset" data-xp-fallback="0"
-        aria-label="Flat offset">
-    </label>
-    <label class="row items-center">
-      <span class="field-label">Rounding divisor</span>
-      <input type="number" step="any" min="0.000001" class="field" data-xp-field="roundToNearest" data-xp-fallback="1"
-        aria-label="Rounding divisor">
-    </label>
-  </template>
-  <template id="messageReasonCategories">
-    <button type="button" class="add-btn" data-message-reason="hasInvite">Discord Invite Link</button>
-    <button type="button" class="add-btn" data-message-reason="everyonePing">@everyone / @here Ping</button>
-    <button type="button" class="add-btn" data-message-reason="generalspam" data-twitch-reason>General Spam</button>
-    <button type="button" class="add-btn" data-message-reason="duplicateSpam" data-twitch-reason>Duplicate Message
-      Spam</button>
-    <button type="button" class="add-btn" data-message-reason="mediaViolation">Media Violation</button>
-    <button type="button" class="add-btn" data-message-reason="ForbiddenWords">Forbidden Words</button>
-    <button type="button" class="add-btn" data-message-reason="BannedWords">Banned Words</button>
-    <button type="button" class="add-btn" data-message-reason="capSpam" data-twitch-reason>Excessive Caps</button>
-    <button type="button" class="add-btn" data-message-reason="maskedLinks">Masked Links</button>
-  </template>
-  <template id="addMessageReasonButtonTemplate">
-    <button type="button" class="add-btn" data-add-message-reason></button>
+    </template>
+    <template id="messageBoxTemplate">
+      <div class="text-center p-3 rounded-lg hidden opacity-transition duration-150"></div>
   </template>
   <template id="optionalEmbedFieldGroups">
     <div class="flex flex-col" data-optional-field="color" data-optional-label="Color">
@@ -580,6 +525,30 @@
         </div>
       </div>
     </div>
+  </template>
+  <template id="v2NodeTemplate">
+    <div class="border border-gray-600 rounded-lg p-3 space-y-2 bg-gray-800" data-v2-node>
+      <div class="flex items-center justify-between" data-v2-node-header>
+        <span class="font-semibold text-blue-300" data-v2-node-label></span>
+        <button type="button" class="remove-btn" data-v2-node-remove>&times;</button>
+      </div>
+      <div data-v2-node-fields></div>
+      <div class="flex flex-col gap-1 hidden" data-v2-node-file-upload>
+        <span class="field-label" data-v2-file-label></span>
+        <input type="file" class="field" data-v2-file-input>
+        <span class="text-sm text-gray-400" data-v2-file-name></span>
+      </div>
+      <div class="space-y-1 hidden" data-v2-node-media-list></div>
+      <button type="button" class="add-btn hidden" data-v2-node-add-media></button>
+      <div class="hidden" data-v2-node-accessory>
+        <div class="flex flex-col border-t border-gray-700 pt-2" data-v2-node-accessory-fields></div>
+      </div>
+      <div class="pl-4 border-l border-gray-600 space-y-2 hidden" data-v2-node-children></div>
+      <div class="flex gap-2 flex-wrap hidden" data-v2-node-add-children></div>
+    </div>
+  </template>
+  <template id="v2AddButtonTemplate">
+    <button type="button" class="add-btn"></button>
   </template>
 </body>
 </html>
