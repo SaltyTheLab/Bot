@@ -41,7 +41,7 @@ export type MessageConfig = {
 }
 export type GuildConfigDoc = {
     guildId: string;
-    name: string | null;
+    name: string;
     ownerId: string;
     verifiedRole: string;
     staffroles: string[];
@@ -58,7 +58,7 @@ export type GuildConfigDoc = {
         spamthreshold: number;
         spamwindowseconds: number;
     };
-    twitchAutomodSettings: {
+    twitchAutomodSettings?: {
         Duplicatespamthreshold: number;
         spamthreshold: number;
         spamwindowseconds: number;
@@ -81,3 +81,30 @@ export type GuildConfigDoc = {
 export type V2ComponentDef = { label: string; type: V2ApiComponent['type']; canContain: V2Kind[]; maxChildren?: number; list?: 'media'; hasAccessory?: boolean; accessoryKinds?: V2Kind[] }
 export type SectionValue = string | number | boolean | string[];
 export type GuildGridSummary = Omit<GuildSummary, 'role'> & { role: GuildSummary['role'] | 'invite'; hasConfig: boolean };
+export type SectionOption = { value: string; label: string; selected?: boolean; color?: string };
+export type SectionOptionGroup = { label: string; options: SectionOption[] };
+export type SectionSelectOption = SectionOption | SectionOptionGroup;
+export type SectionControlDefinition = {
+    kind: 'input' | 'select' | 'span' | 'button';
+    value?: string;
+    text?: string;
+    options?: SectionSelectOption[];
+    data?: Record<string, string>;
+    onClick?: (row: HTMLElement, control: HTMLElement) => void;
+    onChange?: (row: HTMLElement, control: HTMLElement) => void;
+};
+export type SectionRowDefinition =
+    | {
+        kind: 'field';
+        label: string;
+        value: string;
+        type?: HTMLInputElement['type'];
+        labelData?: Record<string, string>;
+        inputData?: Record<string, string>;
+    }
+    | {
+        kind: 'group';
+        templateId: string;
+        data?: Record<string, string>;
+        controls: SectionControlDefinition[];
+    };
