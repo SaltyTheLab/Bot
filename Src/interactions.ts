@@ -1,11 +1,11 @@
 import { guildconfigs, usersCollection, oauthSessions, twitchconfig } from "./Database";
 import { file, type BunRequest, serve } from 'bun'
 import { syncEmbed } from "./syncEmbed";
-import { type Document, ObjectId } from "mongodb";
+import { ObjectId } from "mongodb";
 import { SignJWT, jwtVerify } from 'jose'
 import { StatusCodes } from "http-status-codes";
 import { authProvider } from './twitch'
-import { type APIUser, type APIChannel, type APIRole, type APIAutoModerationRule, REST, Routes, OAuth2Routes, type RESTPostOAuth2AccessTokenResult, PermissionFlagsBits, type APIGuild, type APIGuildMember, ChannelType } from "discord.js";
+import { type APIUser, type APIChannel, type APIRole, type APIAutoModerationRule, REST, Routes, OAuth2Routes, type RESTPostOAuth2AccessTokenResult, PermissionFlagsBits, type APIGuild, type APIGuildMember, ChannelType, User } from "discord.js";
 const rest = new REST().setToken(`${process.env.TOKEN}`)
 const key = new TextEncoder().encode(process.env.SESSION_SECRET)
 if (!key) {
@@ -16,15 +16,13 @@ const corsHeaders = {
     "Access-Control-Allow-Origin": process.env.DISCORD_REDIRECT!, "Access-Control-Allow-Methods": "GET, PUT, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Allow-Credentials": "true"
 };
-async function getSession(req: BunRequest) {
+async function getSession(req: BunRequest): Promise<{ sessionId: ObjectId, user: User; guilds: Array<{ id: string; name: string; icon: string | null; owner: boolean }> } | null> {
     const token = req.cookies.get('session');
     if (!token) return null
-    try {
-        const { payload } = await jwtVerify(token, key, { algorithms: ["HS256"] },)
-        if (!payload.sub || !ObjectId.isValid(payload.sub)) return null;
-        const session = await oauthSessions.findOne({ _id: new ObjectId(payload.sub), expiresAt: { $gt: new Date() } });
-        return session ? { sessionId: session._id as ObjectId, user: session.user, guilds: session.guilds as { id: string; name: string; icon: string | null; owner?: boolean }[] } : null;
-    } catch { return null; }
+    const { payload } = await jwtVerify(token, key, { algorithms: ["HS256"] },)
+    if (!payload.sub || !ObjectId.isValid(payload.sub)) return null;
+    const session = await oauthSessions.findOne({ _id: new ObjectId(payload.sub), expiresAt: { $gt: new Date() } });
+    return session ? { sessionId: session._id, user: session.user, guilds: session.guilds } : null;
 }
 async function roleFromStaffroles(userId: string, guildId: string, staffroles: string[], ownerId: string): Promise<"owner" | "admin" | "mod" | null> {
     if (ownerId && userId === ownerId) return "owner"; // guild owner always has admin access, even before staffroles are configured
@@ -53,7 +51,7 @@ serve({
                 client_id: process.env.TWITCH_ID!,
                 redirect_uri: `${process.env.DISCORD_REDIRECT!}/api/auth/twitch/redirect`,
                 response_type: 'code',
-                scope: 'chat:read chat:edit moderator:manage:warnings moderator:manage:banned_users moderator:manage:chat_messages moderator:manage:blocked_terms moderator:manage:automod_settings',
+                scope: 'chat:read chat:edit moderator:manage:warnings moderator:manage:banned_users moderator:manage:chat_messages moderator:manage:automod',
                 state,
             });
             return new Response(null, { status: StatusCodes.MOVED_TEMPORARILY, headers: { Location: `https://id.twitch.tv/oauth2/authorize?${params}` } });
@@ -210,10 +208,7 @@ serve({
                         const role = guild.owner ? "owner" : config ? await roleFromStaffroles(session.user.id, guild.id, config.staffroles, config.ownerId) : null;
                         return { guildId: guild.id, name: guild.name, icon: guild.icon, hasConfig: Boolean(config), role: role ?? "invite" } as const;
                     }));
-                    const visibleGuilds = guildEntries.filter(guild =>
-                        guild.hasConfig ? guild.role !== "invite" : guild.role === "owner"
-                    );
-                    return Response.json({ user: session.user, guilds: visibleGuilds, twitchConnected: Boolean(twitch?.twitchaccess) }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
+                    return Response.json({ user: session.user, guilds: guildEntries.filter(guild => guild.hasConfig ? guild.role !== "invite" : guild.role === "owner"), twitchConnected: Boolean(twitch?.twitchaccess) }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
                 } catch {
                     return Response.json({ error: "Could not resolve user" }, { status: StatusCodes.NOT_FOUND, headers: { ...corsHeaders, "Cache-Control": "no-store" } });
                 }
@@ -283,8 +278,38 @@ serve({
                 const session = await getSession(req);
                 if (!session) return Response.json({ error: "Not logged in" }, { status: StatusCodes.UNAUTHORIZED, headers: corsHeaders });
                 const { guildId } = req.params;
-                await guildconfigs.findOneAndUpdate({ guildId: guildId }, { $set: { ...await req.json() } }) as Document;
-                return Response.json({ ok: true }, { headers: corsHeaders });
+                if (!session.guilds.some(guild => guild.id === guildId)) {
+                    return Response.json({ error: "You are not in this server" }, { status: StatusCodes.FORBIDDEN, headers: corsHeaders });
+                }
+                try {
+                    const config = await guildconfigs.findOne({ guildId }, { projection: { staffroles: 1, ownerId: 1 } });
+                    if (!config) return Response.json({ error: "Guild config not found" }, { status: StatusCodes.NOT_FOUND, headers: corsHeaders });
+                    const role = await roleFromStaffroles(session.user.id, guildId, config.staffroles, config.ownerId);
+                    if (role !== "owner" && role !== "admin") {
+                        return Response.json({ error: "Admin role required" }, { status: StatusCodes.FORBIDDEN, headers: corsHeaders });
+                    }
+
+                    const payload: unknown = await req.json();
+                    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+                        return Response.json({ error: "Invalid guild config" }, { status: StatusCodes.BAD_REQUEST, headers: corsHeaders });
+                    }
+                    const fields = [
+                        "modChannels", "publicChannels", "generalchannels", "reactions", "automodsettings",
+                        "twitchAutomodSettings", "Stages", "baseMultiplier", "exponent", "flatOffset",
+                        "roundToNearest", "responses", "staffroles", "verifiedRole",
+                    ];
+                    const updates = Object.fromEntries(fields
+                        .filter(field => Object.hasOwn(payload, field))
+                        .map(field => [field, (payload as Record<string, unknown>)[field]]));
+                    if (Object.keys(updates).length === 0) {
+                        return Response.json({ error: "No supported config fields provided" }, { status: StatusCodes.BAD_REQUEST, headers: corsHeaders });
+                    }
+                    await guildconfigs.updateOne({ guildId }, { $set: updates });
+                    return Response.json({ ok: true }, { headers: corsHeaders });
+                } catch (error) {
+                    console.error(`PUT /api/${guildId} failed:`, error);
+                    return Response.json({ error: "Failed to save guild config" }, { status: StatusCodes.INTERNAL_SERVER_ERROR, headers: corsHeaders });
+                }
             },
             DELETE: async (req) => {
                 try {
